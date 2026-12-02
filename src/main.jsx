@@ -11,6 +11,9 @@ import {
   startWantConversation,
   submitReport,
   toggleSavedListing,
+  deleteListing,
+  deleteWant,
+  deleteMyAccount,
 } from "./marketplace-api";
 import "./styles.css";
 const CATS = [
@@ -93,19 +96,27 @@ function App() {
     [items, category, mode, query],
   );
   async function post(data) {
+    if (!user?.verified) {
+      setDataError("Student verification is required before posting or collecting items.");
+      return false;
+    }
     try {
       const listing = await createListing(data, user);
       setItems((current) => [listing, ...current]);
       setDataError("");
       setShowPost(false);
       setPage("explore");
-        return true;
+      return true;
     } catch (error) {
       setDataError(error.message || "Could not publish the listing.");
-        return false;
+      return false;
     }
   }
   async function startChat(item) {
+    if (!user?.verified) {
+      setDataError("Student verification is required before starting a chat.");
+      return;
+    }
     try {
       await startListingConversation(item, user);
       const data = await fetchMarketplace(user.id);
@@ -117,8 +128,11 @@ function App() {
       setDataError(error.message || "Could not start this conversation.");
     }
   }
-    {showPost && <Post close={() => setShowPost(false)} submit={post} apiError={dataError} />} {" "}
   async function startWantChat(want) {
+    if (!user?.verified) {
+      setDataError("Student verification is required before responding to a want.");
+      return;
+    }
     try {
       await startWantConversation(want, user);
       const data = await fetchMarketplace(user.id);
@@ -130,6 +144,10 @@ function App() {
     }
   }
   async function addWant(data) {
+    if (!user?.verified) {
+      setDataError("Student verification is required before posting a want.");
+      return false;
+    }
     try {
       const want = await createWant(data, user);
       setWants((current) => [want, ...current]);
@@ -140,7 +158,50 @@ function App() {
       return false;
     }
   }
+  async function removeListing(id) {
+    if (!user?.verified) return;
+    if (!window.confirm("Delete this listing permanently?")) return;
+    try {
+      await deleteListing(id, user.id);
+      setItems((current) => current.filter((item) => item.id !== id));
+      setSelected(null);
+      setDataError("");
+    } catch (error) {
+      setDataError(error.message || "Could not delete the listing.");
+    }
+  }
+
+  async function removeWant(id) {
+    if (!user?.verified) return;
+    try {
+      await deleteWant(id, user.id);
+      setWants((current) => current.filter((want) => want.id !== id));
+      setDataError("");
+    } catch (error) {
+      setDataError(error.message || "Could not delete the request.");
+    }
+  }
+
+  async function removeAccount() {
+    if (!window.confirm("Delete your account and its listings permanently?")) return;
+    try {
+      await deleteMyAccount();
+      setUser(null);
+      setItems([]);
+      setWants([]);
+      setSaved([]);
+      setChats([]);
+      localStorage.removeItem("needly_user");
+    } catch (error) {
+      setDataError(error.message || "Could not delete the account.");
+    }
+  }
+
   async function toggleSave(id) {
+    if (!user?.verified) {
+      setDataError("Student verification is required before saving listings.");
+      return;
+    }
     const currentlySaved = saved.includes(id);
     try {
       await toggleSavedListing(id, user.id, currentlySaved);
@@ -184,7 +245,7 @@ function App() {
         <header>
           <div className="mobileLogo">Needly</div>
           <div className="campus">
-            ✓ {user.university} <span>Verified</span>
+            {user.verified ? "✓" : "◷"} {user.university} <span>{user.verified ? "Verified" : "Review pending"}</span>
           </div>
           <button className="avatar" onClick={() => setPage("profile")}>
             {user.name.slice(0, 2).toUpperCase()}
@@ -227,6 +288,7 @@ function App() {
           <Want
             wants={wants}
             createWant={addWant}
+            removeWant={removeWant}
             user={user}
             chat={startWantChat}
           />
@@ -236,6 +298,7 @@ function App() {
           <Profile
             user={user}
             saved={saved.length}
+            removeAccount={removeAccount}
             logout={() => {
               setUser(null);
               localStorage.removeItem("needly_user");
@@ -243,11 +306,13 @@ function App() {
             }}
           />
         )}
-        <button className="fab" onClick={() => setShowPost(true)}>
-          ＋
-        </button>
+        {user?.verified && (
+          <button className="fab" onClick={() => setShowPost(true)}>
+            ＋
+          </button>
+        )}
       </main>
-      {showPost && <Post close={() => setShowPost(false)} submit={post} />}{" "}
+      {showPost && <Post close={() => setShowPost(false)} submit={post} apiError={dataError} />}{" "}
       {selected && (
         <Item
           item={selected}
@@ -256,6 +321,7 @@ function App() {
           saved={saved.includes(selected.id)}
           toggleSave={() => toggleSave(selected.id)}
           report={report}
+          removeListing={removeListing}
         />
       )}
     </div>
@@ -266,7 +332,7 @@ function Sidebar({ page, setPage, user }) {
     <aside>
       <div className="logo">↗ Needly</div>
       <div className="verify">
-        <b>✓ Verified student</b>
+        <b>{user.verified ? "✓ Verified student" : "◷ Verification pending"}</b>
         <small>{user.university}</small>
       </div>
       {[
@@ -326,7 +392,7 @@ function Home({ user, items, query, setQuery, go, open, setShowPost }) {
             Give, swap or sell what you no longer need — starting with students
             at {user.university}.
           </p>
-          <button className="primary" onClick={() => setShowPost(true)}>
+          <button className="primary" onClick={() => user.verified ? setShowPost(true) : alert("Student verification is required before posting an item.")}>
             ＋ Post an item
           </button>
         </div>
@@ -527,7 +593,7 @@ function Matches({ wants, items, userId, chat }) {
     </section>
   );
 }
-function Want({ wants, createWant, user, chat }) {
+function Want({ wants, createWant, removeWant, user, chat }) {
   const [t, setT] = useState(""),
     [b, setB] = useState("");
   return (
@@ -577,9 +643,11 @@ function Want({ wants, createWant, user, chat }) {
                 ? `Budget ₦${w.budget.toLocaleString()}`
                 : "Open budget"}
             </p>
-            <button onClick={() => chat(w)} disabled={w.owner_id === user.id}>
-              {w.owner_id === user.id ? "Your request" : "I have one"}
-            </button>
+            {w.owner_id === user.id ? (
+              <button className="removeWant" onClick={() => removeWant(w.id)}>Delete request</button>
+            ) : (
+              <button onClick={() => chat(w)}>I have one</button>
+            )}
           </article>
         ))}
       </div>
@@ -643,7 +711,7 @@ function Chat({ chats, sendMessage }) {
     </section>
   );
 }
-function Profile({ user, saved, logout }) {
+function Profile({ user, saved, logout, removeAccount }) {
   return (
     <section>
       <div className="title">
@@ -657,7 +725,7 @@ function Profile({ user, saved, logout }) {
           <div className="bigavatar">{user.name.slice(0, 2).toUpperCase()}</div>
           <h2>{user.name}</h2>
           <p>{user.university}</p>
-          <b className="verified">✓ Student verified</b>
+          <b className="verified">{user.verified ? "✓ Student verified" : "◷ Verification pending"}</b>
           <div className="stats">
             <span>
               <b>0</b> Given
@@ -672,6 +740,7 @@ function Profile({ user, saved, logout }) {
           <button className="logout" onClick={logout}>
             Sign out
           </button>
+          <button className="deleteAccount" onClick={removeAccount}>Delete account</button>
         </div>
         <div className="panel left">
           <h2>Needly rules</h2>
@@ -689,7 +758,7 @@ function Profile({ user, saved, logout }) {
     </section>
   );
 }
-function Item({ item, close, chat, saved, toggleSave, report }) {
+function Item({ item, close, chat, saved, toggleSave, report, removeListing }) {
   const [r, setR] = useState(false),
     [reason, setReason] = useState("");
   return (
@@ -740,6 +809,9 @@ function Item({ item, close, chat, saved, toggleSave, report }) {
             Chat with student
           </button>
         </div>
+        {removeListing && item.owner_id && item.owner_id === JSON.parse(localStorage.getItem("needly_user") || "{}").id && (
+          <button className="deleteListing" onClick={() => removeListing(item.id)}>Delete listing</button>
+        )}
         <button className="reportFull" onClick={() => setR(true)}>
           🚨 Report listing
         </button>

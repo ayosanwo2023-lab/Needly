@@ -176,6 +176,42 @@ export async function createWant(data, user) {
   return mapWant(row);
 }
 
+export async function deleteListing(listingId, userId) {
+  const photos = await supabase
+    .from('listing_photos')
+    .select('storage_path')
+    .eq('listing_id', listingId);
+  if (photos.error) throw photos.error;
+
+  const paths = (photos.data || []).map((row) => row.storage_path);
+  if (paths.length) {
+    const removed = await supabase.storage.from('listing-photos').remove(paths);
+    if (removed.error) throw removed.error;
+  }
+
+  const deleted = await supabase
+    .from('listings')
+    .delete()
+    .eq('id', listingId)
+    .eq('owner_id', userId);
+  if (deleted.error) throw deleted.error;
+}
+
+export async function deleteWant(wantId, userId) {
+  const deleted = await supabase
+    .from('wanted_items')
+    .delete()
+    .eq('id', wantId)
+    .eq('user_id', userId);
+  if (deleted.error) throw deleted.error;
+}
+
+export async function deleteMyAccount() {
+  const { error } = await supabase.rpc('delete_my_account');
+  if (error) throw error;
+  await supabase.auth.signOut();
+}
+
 export async function toggleSavedListing(listingId, userId, currentlySaved) {
   if (currentlySaved) {
     unwrap(

@@ -3,26 +3,25 @@
 ## Local development
 
 1. Run `npm install`.
-2. Create a Supabase project.
+2. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_UI_EMAIL_DOMAIN=stu.ui.edu.ng`. Never put a Supabase secret key in `.env` or source control.
 3. In the Supabase SQL Editor, run `supabase/schema.sql`, then `supabase/marketplace-security.sql`.
-4. The confirmed student email domain is `stu.ui.edu.ng`; `schema.sql` adds it to `public.university_email_domains`:
+4. In Supabase Auth, enable email confirmation and email/password sign-in. In URL Configuration, set the site URL and redirect URL to `http://localhost:5173`.
+5. Run `npm run dev`.
 
-	```sql
-	select domain, university, enabled
-	from public.university_email_domains
-	where university='University of Ibadan';
-	```
+## Production
 
-5. In Supabase Auth, enable email confirmation and the email OTP/magic-link provider. In URL Configuration, set the local site URL to `http://localhost:5173` and add it to the redirect allow list. Configure production email delivery before inviting real users.
-6. Copy `.env.example` to `.env` and set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY`. The email domain is already set to `stu.ui.edu.ng`. Never put a Supabase secret/service-role key in the frontend or commit `.env`.
-7. Run `npm run dev`.
+1. Configure production Supabase email delivery and reset-email templates.
+2. Set the production Site URL and redirect URLs in Supabase Auth.
+3. Set the same environment variables on the hosting provider.
+4. Deploy with Vercel or another static host using `npm run build`; `vercel.json` provides SPA routing.
+5. Publish [privacy.html](privacy.html) and [terms.html](terms.html) as live URLs and set them as part of the account experience.
 
-Users must confirm a University of Ibadan email and have their student ID manually approved before entering the marketplace. The ID bucket is private. Use `supabase/verification-admin.sql` from the Supabase SQL Editor to inspect ID submissions and reports. Delete ID images after review according to the retention policy you publish.
+## Verification and moderation
 
-## Current implementation boundary
+Students create accounts with a confirmed `@stu.ui.edu.ng` email and can browse while an ID is pending or rejected. Posting, Want requests, chat, saving, and reporting require a verified profile.
 
-Sign-in, email-domain checks, private ID submission, manual approval, listings and photos, Want List requests, saved listings, reports, conversations, and messages are wired to Supabase. Want List suggestions use campus, budget, and keyword overlap. Realtime refresh is enabled for listings, wants, conversations, and messages by the SQL migration.
+Use [verification-admin.sql](supabase/verification-admin.sql) to inspect pending IDs and reports. Review private ID images in Storage, approve or reject requests, and delete reviewed IDs according to the published retention policy.
 
-These flows have only been build-checked; they have not been exercised against a configured Supabase project. Before public launch, configure the confirmed university email domain and email delivery, run both SQL files, test the full flow with separate student/admin accounts, publish privacy/terms and an ID retention policy, and add account deletion plus any admin screens you need. The current review process is manual in the Supabase dashboard.
-"# Needly" 
-"# Needly" 
+## Current status
+
+Password sign-in, password reset, email-domain validation, private ID upload, pending browsing, verified actions, listings, photos, wants, saved items, reports, conversations, messages, account deletion, listing deletion, and Want deletion are implemented. Live Supabase testing and production moderation remain required before public launch.

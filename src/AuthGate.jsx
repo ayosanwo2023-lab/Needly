@@ -11,16 +11,43 @@ export default function AuthGate({ children }) {
   const [authMode, setAuthMode] = useState('signup');
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [cooldownUntil, setCooldownUntil] = useState(() =>
+    Number(localStorage.getItem('needly_email_cooldown_until')) || 0,
+  );
+  const [clock, setClock] = useState(Date.now());
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [user, setUser] = useState(null);
   const [request, setRequest] = useState(null);
+  const emailCooldownSeconds = Math.max(0, Math.ceil((cooldownUntil - clock) / 1000));
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  function startEmailCooldown(seconds = 60) {
+    const until = Date.now() + seconds * 1000;
+    localStorage.setItem('needly_email_cooldown_until', String(until));
+    setCooldownUntil(until);
+  }
 
   useEffect(() => {
     if (!isConfigured) return undefined;
 
     let active = true;
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const queryParams = new URLSearchParams(window.location.search);
+    let recoveryRedirect =
+      hashParams.get('type') === 'recovery' ||
+      queryParams.get('type') === 'recovery';
+    if (recoveryRedirect) {
+      setPhase('recovery');
+    }
+
     async function loadAccount(session) {
       if (!session?.user?.email_confirmed_at) {
         localStorage.removeItem('needly_user');
@@ -99,14 +126,23 @@ export default function AuthGate({ children }) {
       setError('');
     }
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      window.setTimeout(() => loadAccount(session), 0);
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        recoveryRedirect = true;
+        setPhase('recovery');
+        setError('');
+        setMessage('');
+        return;
+      }
+      if (!recoveryRedirect) {
+        window.setTimeout(() => loadAccount(session), 0);
+      }
     });
     supabase.auth.getSession().then(({ data, error: sessionError }) => {
       if (sessionError) {
         setError(sessionError.message);
         setPhase('error');
-      } else {
+      } else if (!recoveryRedirect) {
         loadAccount(data.session);
       }
     });
@@ -117,10 +153,15 @@ export default function AuthGate({ children }) {
     };
   }, []);
 
-  async function sendAuthLink(event) {
+  async function submitAuth(event) {
     event.preventDefault();
     setError('');
     setMessage('');
+
+    if (authMode === 'signup' && emailCooldownSeconds > 0) {
+      setError(`Please wait ${emailCooldownSeconds} seconds before requesting another confirmation email.`);
+      return;
+    }
 
     const domain = import.meta.env.VITE_UI_EMAIL_DOMAIN?.trim().toLowerCase().replace(/^@/, '');
     const normalizedEmail = email.trim().toLowerCase();
@@ -136,32 +177,85 @@ export default function AuthGate({ children }) {
       setError('Enter your full name.');
       return;
     }
+    if (password.length < 8) {
+      setError('Your password must be at least 8 characters.');
+      return;
+    }
+    if (authMode === 'signup' && password !== confirmPassword) {
+      setError('The passwords do not match.');
+      return;
+    }
 
     setBusy(true);
-    const { error: signInError } = await supabase.auth.signInWithOtp({
-      email: normalizedEmail,
-      options: {
-        shouldCreateUser: authMode === 'signup',
-        emailRedirectTo: window.location.origin,
-        ...(authMode === 'signup' && {
+    let result;
+    if (authMode === 'signup') {
+      result = await supabase.auth.signUp({
+        email: normalizedEmail,
+        password,
+        options: {
+          emailRedirectTo: window.location.origin,
           data: { full_name: name.trim(), university: UNIVERSITY },
-        }),
-      },
+        },
+      });
+    } else {
+      result = await supabase.auth.signInWithPassword({
+        email: normalizedEmail,
+        password,
+      });
+    }
+    setBusy(false);
+
+    if (result.error) {
+      if (authMode === 'signup' && /rate limit|too many|security purposes/i.test(result.error.message)) {
+        startEmailCooldown(60);
+        setError(`${result.error.message} Please wait at least 60 seconds before trying again.`);
+        return;
+      }
+      const invalidLogin = /invalid login|invalid credentials/i.test(result.error.message);
+      setError(
+        authMode === 'signin' && invalidLogin
+          ? 'Email or password is incorrect. Create an account first if you have not signed up.'
+          : result.error.message,
+      );
+      return;
+    }
+
+    if (authMode === 'signup') {
+      startEmailCooldown(60);
+      setPassword('');
+      setConfirmPassword('');
+      setMessage('Account created. Check your university inbox and confirm your email before signing in.');
+    }
+  }
+
+  async function resetPassword() {
+    setError('');
+    setMessage('');
+    if (emailCooldownSeconds > 0) {
+      setError(`Please wait ${emailCooldownSeconds} seconds before requesting another email.`);
+      return;
+    }
+    const domain = import.meta.env.VITE_UI_EMAIL_DOMAIN?.trim().toLowerCase().replace(/^@/, '');
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail.endsWith(`@${domain}`)) {
+      setError(`Enter your University of Ibadan email ending in @${domain}.`);
+      return;
+    }
+    setBusy(true);
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+      redirectTo: `${window.location.origin}/`,
     });
     setBusy(false);
-    if (signInError) {
-      const noAccount = /user not found|email not found|no user/i.test(signInError.message);
-      setError(
-        authMode === 'signin' && noAccount
-          ? 'No Needly account was found for this email. Choose Create account first.'
-          : signInError.message,
-      );
+    if (resetError) {
+      if (/rate limit|too many|security purposes/i.test(resetError.message)) {
+        startEmailCooldown(60);
+        setError(`${resetError.message} Please wait at least 60 seconds before trying again.`);
+      } else {
+        setError(resetError.message);
+      }
     } else {
-      setMessage(
-        authMode === 'signup'
-          ? 'Check your university inbox and open the confirmation link to create your account.'
-          : 'Check your university inbox and open the sign-in link on this device.',
-      );
+      startEmailCooldown(60);
+      setMessage('Password reset instructions have been sent to your university email. Check your inbox and spam folder.');
     }
   }
 
@@ -203,6 +297,34 @@ export default function AuthGate({ children }) {
 
     setRequest(data);
     setBusy(false);
+  }
+
+  async function updatePassword(event) {
+    event.preventDefault();
+    setError('');
+    setMessage('');
+    if (password.length < 8) {
+      setError('Your new password must be at least 8 characters.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError('The passwords do not match.');
+      return;
+    }
+    setBusy(true);
+    const { error: updateError } = await supabase.auth.updateUser({ password });
+    setBusy(false);
+    if (updateError) {
+      setError(updateError.message);
+      return;
+    }
+    setPassword('');
+    setConfirmPassword('');
+    setMessage('Password updated. Signing you into Needly…');
+    const { data } = await supabase.auth.getSession();
+    window.setTimeout(() => {
+      if (data.session) loadAccount(data.session);
+    }, 300);
   }
 
   async function signOut() {
@@ -253,6 +375,42 @@ export default function AuthGate({ children }) {
 
   if (phase === 'approved') return children;
 
+  if (phase === 'review') {
+    return (
+      <>
+        <div className="review-banner">
+          <div>
+            <b>{request?.status === 'rejected' ? 'ID review rejected' : 'Verification pending'}</b>
+            <span>
+              {request?.status === 'rejected'
+                ? 'Browse freely, but you need approval before posting or chatting.'
+                : request?.status === 'pending'
+                  ? 'Browse freely while your ID is reviewed. Posting and chatting unlock after approval.'
+                  : 'Browse freely. Submit your student ID to unlock posting and chatting.'}
+            </span>
+          </div>
+          {!request && (
+            <form onSubmit={submitId} className="review-upload">
+              <input name="idCard" type="file" accept="image/jpeg,image/png,application/pdf" required />
+              <button type="submit" disabled={busy}>{busy ? 'Submitting…' : 'Submit ID'}</button>
+            </form>
+          )}
+          {request?.status === 'rejected' && (
+            <form onSubmit={submitId} className="review-upload">
+              <input name="idCard" type="file" accept="image/jpeg,image/png,application/pdf" required />
+              <button type="submit" disabled={busy}>{busy ? 'Resubmitting…' : 'Resubmit ID'}</button>
+            </form>
+          )}
+          {request?.status === 'pending' && (
+            <button type="button" className="review-check" onClick={checkReviewStatus} disabled={busy}>{busy ? 'Checking…' : 'Check status'}</button>
+          )}
+          <button type="button" className="review-signout" onClick={signOut}>Sign out</button>
+        </div>
+        {children}
+      </>
+    );
+  }
+
   return (
     <main className="auth-shell">
       <section className="auth-panel">
@@ -265,6 +423,19 @@ export default function AuthGate({ children }) {
             <p>Add your Supabase project URL, anon key, and approved UI email domain to the local environment before enabling real accounts.</p>
           </>
         )}
+        {phase === 'recovery' && (
+          <>
+            <h1>Choose a new password.</h1>
+            <p>Enter and confirm a password with at least 8 characters.</p>
+            <form onSubmit={updatePassword} className="auth-form">
+              <label>New password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>
+              <label>Confirm password<input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>
+              {error && <p className="auth-error" role="alert">{error}</p>}
+              {message && <p className="auth-message" role="status">{message}</p>}
+              <button className="auth-primary" type="submit" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
+            </form>
+          </>
+        )}
         {phase === 'signed-out' && (
           <>
             <h1>{authMode === 'signup' ? 'Create your Needly account.' : 'Welcome back to Needly.'}</h1>
@@ -273,12 +444,15 @@ export default function AuthGate({ children }) {
               <button type="button" role="tab" aria-selected={authMode === 'signup'} className={authMode === 'signup' ? 'auth-mode auth-mode-active' : 'auth-mode'} onClick={() => { setAuthMode('signup'); setError(''); setMessage(''); }}>Create account</button>
               <button type="button" role="tab" aria-selected={authMode === 'signin'} className={authMode === 'signin' ? 'auth-mode auth-mode-active' : 'auth-mode'} onClick={() => { setAuthMode('signin'); setError(''); setMessage(''); }}>Sign in</button>
             </div>
-            <form onSubmit={sendAuthLink} className="auth-form">
+            <form onSubmit={submitAuth} className="auth-form">
               {authMode === 'signup' && <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" required /></label>}
               <label>University email<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></label>
+              <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} minLength={8} required /></label>
+              {authMode === 'signup' && <label>Confirm password<input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>}
               {error && <p className="auth-error" role="alert">{error}</p>}
               {message && <p className="auth-message" role="status">{message}</p>}
-              <button className="auth-primary" type="submit" disabled={busy}>{busy ? 'Sending link…' : authMode === 'signup' ? 'Send confirmation link' : 'Email me a sign-in link'}</button>
+              <button className="auth-primary" type="submit" disabled={busy || (authMode === 'signup' && emailCooldownSeconds > 0)}>{busy ? 'Please wait…' : authMode === 'signup' && emailCooldownSeconds > 0 ? `Try again in ${emailCooldownSeconds}s` : authMode === 'signup' ? 'Create account' : 'Sign in'}</button>
+              {authMode === 'signin' && <button type="button" className="auth-text-button" onClick={resetPassword} disabled={busy || emailCooldownSeconds > 0}>{emailCooldownSeconds > 0 ? `Try again in ${emailCooldownSeconds}s` : 'Forgot password?'}</button>}
             </form>
           </>
         )}

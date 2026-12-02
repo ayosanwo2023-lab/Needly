@@ -57,6 +57,17 @@ create table if not exists public.reports(
 alter table public.saved_items enable row level security;
 alter table public.reports enable row level security;
 
+grant usage on schema public to authenticated;
+grant select, insert on public.profiles to authenticated;
+grant select, insert, update, delete on public.listings to authenticated;
+grant select, insert, delete on public.listing_photos to authenticated;
+grant select, insert, update, delete on public.wanted_items to authenticated;
+grant select, insert on public.conversations to authenticated;
+grant select, insert on public.messages to authenticated;
+grant select, insert, delete on public.saved_items to authenticated;
+grant select, insert on public.reports to authenticated;
+grant select, insert on public.verification_requests to authenticated;
+
 drop policy if exists "users create own listings" on public.listings;
 drop policy if exists "users update own listings" on public.listings;
 drop policy if exists "users view active listings" on public.listings;
@@ -67,8 +78,9 @@ drop policy if exists "verified students delete own listings" on public.listings
 create policy "verified students create own listings" on public.listings
   for insert to authenticated
   with check(owner_id=auth.uid() and owner_name=public.student_display_name(auth.uid()) and public.is_verified_student(auth.uid()));
-create policy "verified students view active listings" on public.listings
-  for select to authenticated using(status='active' and public.is_verified_student(auth.uid()));
+drop policy if exists "email confirmed students view active listings" on public.listings;
+create policy "email confirmed students view active listings" on public.listings
+  for select to authenticated using(status='active');
 create policy "verified students update own listings" on public.listings
   for update to authenticated
   using(owner_id=auth.uid() and public.is_verified_student(auth.uid()))
@@ -90,8 +102,9 @@ drop policy if exists "verified students read wanted items" on public.wanted_ite
 drop policy if exists "verified students create wanted items" on public.wanted_items;
 drop policy if exists "verified students update own wanted items" on public.wanted_items;
 drop policy if exists "verified students delete own wanted items" on public.wanted_items;
-create policy "verified students read wanted items" on public.wanted_items
-  for select to authenticated using(public.is_verified_student(auth.uid()));
+drop policy if exists "email confirmed students read wanted items" on public.wanted_items;
+create policy "email confirmed students read wanted items" on public.wanted_items
+  for select to authenticated using(status='active');
 create policy "verified students create wanted items" on public.wanted_items
   for insert to authenticated
   with check(user_id=auth.uid() and owner_name=public.student_display_name(auth.uid()) and public.is_verified_student(auth.uid()));
@@ -106,8 +119,12 @@ create policy "verified students delete own wanted items" on public.wanted_items
 drop policy if exists "verified students read listing photos" on public.listing_photos;
 drop policy if exists "verified students add listing photos" on public.listing_photos;
 drop policy if exists "verified students delete listing photos" on public.listing_photos;
-create policy "verified students read listing photos" on public.listing_photos
-  for select to authenticated using(public.is_verified_student(auth.uid()));
+drop policy if exists "email confirmed students read listing photos" on public.listing_photos;
+create policy "email confirmed students read listing photos" on public.listing_photos
+  for select to authenticated using(exists(
+    select 1 from public.listings l
+    where l.id=listing_id and l.status='active'
+  ));
 create policy "verified students add listing photos" on public.listing_photos
   for insert to authenticated
   with check(exists(
@@ -194,9 +211,10 @@ create policy "verified students upload listing photos" on storage.objects
     select 1 from public.listings l
     where l.id=((storage.foldername(name))[2])::uuid and l.owner_id=auth.uid()
   ));
-create policy "verified students view active listing photos" on storage.objects
+drop policy if exists "email confirmed students view active listing photos" on storage.objects;
+create policy "email confirmed students view active listing photos" on storage.objects
   for select to authenticated
-  using(bucket_id='listing-photos' and public.is_verified_student(auth.uid()) and exists(
+  using(bucket_id='listing-photos' and exists(
     select 1 from public.listing_photos p
     join public.listings l on l.id=p.listing_id
     where p.storage_path=name and l.status='active'
@@ -207,6 +225,19 @@ create policy "verified students delete own listing photos" on storage.objects
     select 1 from public.listings l
     where l.id=((storage.foldername(name))[2])::uuid and l.owner_id=auth.uid()
   ));
+
+create or replace function public.delete_my_account()
+returns void
+language plpgsql
+security definer
+set search_path=public,auth
+as $$
+begin
+  delete from auth.users where id=auth.uid();
+end;
+$$;
+revoke all on function public.delete_my_account() from public;
+grant execute on function public.delete_my_account() to authenticated;
 
 do $$
 declare
