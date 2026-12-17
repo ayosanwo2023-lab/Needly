@@ -1,16 +1,25 @@
 .postModal {
+  display: flex;
+  flex-direction: column;
+  height: min(90dvh, 760px);
   max-height: calc(100dvh - 24px);
+  overflow: hidden;
+}
+
+.postContent {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .postModal .actions {
-  position: sticky;
-  bottom: 0;
+  position: relative;
+  flex: 0 0 auto;
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   z-index: 5;
-  margin-top: 12px;
+  margin: 0 -18px -8px;
   padding: 12px 0 2px;
   background: #fff;
   border-top: 1px solid var(--line);
@@ -28,7 +37,7 @@
 }
 
 @media (max-width: 520px) {
-  .postModal .actions {
+    .postModal .actions {
     grid-template-columns: 1fr;
   }
 

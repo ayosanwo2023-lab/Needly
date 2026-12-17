@@ -916,6 +916,7 @@ function Post({ close, submit, apiError }) {
         <button className="x" onClick={close}>
           ×
         </button>
+        <div className="postContent">
         <small>CREATE LISTING</small>
         <h2>Pass it on.</h2>
         <p>List something you already own and no longer need.</p>
@@ -1005,11 +1006,12 @@ function Post({ close, submit, apiError }) {
           </div>
         )}
         {(err || apiError) && <div className="error">{err || apiError}</div>}
+        </div>
         <div className="actions">
-          <button onClick={close}>Cancel</button>
           <button className="primary" onClick={go} disabled={saving}>
             {saving ? "Publishing…" : "Publish listing"}
           </button>
+          <button onClick={close}>Cancel</button>
         </div>
       </div>
     </div>
