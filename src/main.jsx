@@ -16,6 +16,7 @@ import {
   deleteMyAccount,
 } from "./marketplace-api";
 import "./styles.css";
+import "./listing-form.css";
 const CATS = [
   "All",
   "Fashion",
@@ -911,7 +912,7 @@ function Post({ close, submit, apiError }) {
   }
   return (
     <div className="overlay">
-      <div className="modal">
+      <div className="modal postModal">
         <button className="x" onClick={close}>
           ×
         </button>
@@ -937,8 +938,19 @@ function Post({ close, submit, apiError }) {
         </label>
         {photos.length > 0 && (
           <div className="thumbs">
-            {photos.map((p, i) => (
-              <img src={p} key={i} />
+            {photos.map((photo, index) => (
+              <div className="photoThumb" key={`${index}-${photo.length}`}>
+                <img src={photo} alt={`Listing photo ${index + 1}`} />
+                <button
+                  type="button"
+                  className="removePhoto"
+                  aria-label={`Remove photo ${index + 1}`}
+                  title={`Remove photo ${index + 1}`}
+                  onClick={() => setPhotos((current) => current.filter((_, photoIndex) => photoIndex !== index))}
+                >
+                  ×
+                </button>
+              </div>
             ))}
           </div>
         )}
