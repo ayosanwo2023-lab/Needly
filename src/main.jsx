@@ -17,6 +17,7 @@ import {
 } from "./marketplace-api";
 import "./styles.css";
 import "./listing-form.css";
+import "./password-visibility.css";
 const CATS = [
   "All",
   "Fashion",

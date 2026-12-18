@@ -6,6 +6,35 @@ const UNIVERSITY = 'University of Ibadan';
 const BUCKET = 'student-id-documents';
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 
+function PasswordInput({ label, value, onChange, autoComplete }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <label className="auth-password-field">
+      {label}
+      <span className="auth-password-control">
+        <input
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={onChange}
+          autoComplete={autoComplete}
+          minLength={8}
+          required
+        />
+        <button
+          type="button"
+          className="auth-password-toggle"
+          aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
+          aria-pressed={visible}
+          onClick={() => setVisible((current) => !current)}
+        >
+          <span aria-hidden="true">👁</span>
+          <span>{visible ? 'Hide' : 'Show'}</span>
+        </button>
+      </span>
+    </label>
+  );
+}
+
 export default function AuthGate({ children }) {
   const [phase, setPhase] = useState(isConfigured ? 'loading' : 'unconfigured');
   const [authMode, setAuthMode] = useState('signup');
@@ -428,8 +457,8 @@ export default function AuthGate({ children }) {
             <h1>Choose a new password.</h1>
             <p>Enter and confirm a password with at least 8 characters.</p>
             <form onSubmit={updatePassword} className="auth-form">
-              <label>New password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>
-              <label>Confirm password<input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>
+              <PasswordInput label="New password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" />
+              <PasswordInput label="Confirm password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" />
               {error && <p className="auth-error" role="alert">{error}</p>}
               {message && <p className="auth-message" role="status">{message}</p>}
               <button className="auth-primary" type="submit" disabled={busy}>{busy ? 'Updating…' : 'Update password'}</button>
@@ -447,8 +476,8 @@ export default function AuthGate({ children }) {
             <form onSubmit={submitAuth} className="auth-form">
               {authMode === 'signup' && <label>Full name<input value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" required /></label>}
               <label>University email<input type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" required /></label>
-              <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} minLength={8} required /></label>
-              {authMode === 'signup' && <label>Confirm password<input type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" minLength={8} required /></label>}
+              <PasswordInput label="Password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'} />
+              {authMode === 'signup' && <PasswordInput label="Confirm password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} autoComplete="new-password" />}
               {error && <p className="auth-error" role="alert">{error}</p>}
               {message && <p className="auth-message" role="status">{message}</p>}
               <button className="auth-primary" type="submit" disabled={busy || (authMode === 'signup' && emailCooldownSeconds > 0)}>{busy ? 'Please wait…' : authMode === 'signup' && emailCooldownSeconds > 0 ? `Try again in ${emailCooldownSeconds}s` : authMode === 'signup' ? 'Create account' : 'Sign in'}</button>
