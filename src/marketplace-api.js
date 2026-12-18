@@ -20,7 +20,7 @@ async function signedPhotoUrls(rows = []) {
 function mapWant(row) {
   return {
     ...row,
-    budget: row.max_price || 0,
+    budget: row.max_price ?? null,
     owner: row.owner_name,
     owner_id: row.user_id,
   };
@@ -166,7 +166,7 @@ export async function createWant(data, user) {
         user_id: user.id,
         owner_name: user.name,
         title: data.title,
-        max_price: data.budget || null,
+        max_price: data.budget ?? null,
         university: user.university,
         status: 'active',
       })

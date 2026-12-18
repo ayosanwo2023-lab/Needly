@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "./supabase";
 import AuthGate from "./AuthGate";
+import { VerificationContext } from "./verification-context";
 import {
   createListing,
   createWant,
@@ -52,7 +53,9 @@ function App() {
     [query, setQuery] = useState(""),
     [category, setCategory] = useState("All"),
     [mode, setMode] = useState("All"),
-    [menuOpen, setMenuOpen] = useState(false);
+    [menuOpen, setMenuOpen] = useState(false),
+    [verifyPrompt, setVerifyPrompt] = useState(null);
+  const verification = useContext(VerificationContext);
   useEffect(() => save("needly_user", user), [user]);
   useEffect(() => {
     if (!user?.id) return undefined;
@@ -100,7 +103,7 @@ function App() {
   );
   async function post(data) {
     if (!user?.verified) {
-      setDataError("Student verification is required before posting or collecting items.");
+      setVerifyPrompt("post an item");
       return false;
     }
     try {
@@ -117,7 +120,7 @@ function App() {
   }
   async function startChat(item) {
     if (!user?.verified) {
-      setDataError("Student verification is required before starting a chat.");
+      setVerifyPrompt("start a chat");
       return;
     }
     try {
@@ -133,7 +136,7 @@ function App() {
   }
   async function startWantChat(want) {
     if (!user?.verified) {
-      setDataError("Student verification is required before responding to a want.");
+      setVerifyPrompt("reply to a want");
       return;
     }
     try {
@@ -148,7 +151,7 @@ function App() {
   }
   async function addWant(data) {
     if (!user?.verified) {
-      setDataError("Student verification is required before posting a want.");
+      setVerifyPrompt("post a want");
       return false;
     }
     try {
@@ -202,7 +205,7 @@ function App() {
 
   async function toggleSave(id) {
     if (!user?.verified) {
-      setDataError("Student verification is required before saving listings.");
+      setVerifyPrompt("save items");
       return;
     }
     const currentlySaved = saved.includes(id);
@@ -216,7 +219,26 @@ function App() {
       setDataError(error.message || "Could not update saved listings.");
     }
   }
+  function openPost() {
+    if (!user?.verified) {
+      setVerifyPrompt("post an item");
+      return;
+    }
+    setShowPost(true);
+  }
+  function goVerify() {
+    setVerifyPrompt(null);
+    const banner = document.querySelector(".review-banner");
+    if (!banner) return;
+    banner.scrollIntoView({ behavior: "smooth", block: "start" });
+    banner.classList.add("attention");
+    window.setTimeout(() => banner.classList.remove("attention"), 2400);
+  }
   async function report(item, reason) {
+    if (!user?.verified) {
+      setVerifyPrompt("report a listing");
+      return;
+    }
     try {
       await submitReport(item?.id || null, reason, user.id);
       setDataError("");
@@ -227,6 +249,10 @@ function App() {
     setSelected(null);
   }
   async function sendMessage(conversationId, body) {
+    if (!user?.verified) {
+      setVerifyPrompt("send messages");
+      return false;
+    }
     try {
       await sendChatMessage(conversationId, body, user.id);
       const data = await fetchMarketplace(user.id);
@@ -251,7 +277,7 @@ function App() {
             ☰
           </button>
           <div className="mobileLogo">Needly</div>
-          <div className="campus">
+          <div className={user.verified ? "campus" : "campus pending"}>
             {user.verified ? "✓" : "◷"} {user.university} <span>{user.verified ? "Verified" : "Review pending"}</span>
           </div>
           <button className="avatar" onClick={() => setPage("profile")}>
@@ -266,7 +292,9 @@ function App() {
             setQuery={setQuery}
             go={setPage}
             open={setSelected}
-            setShowPost={setShowPost}
+            openPost={openPost}
+            saved={saved}
+            toggleSave={toggleSave}
           />
         )}{" "}
         {page === "explore" && (
@@ -313,12 +341,19 @@ function App() {
             }}
           />
         )}
-        {user?.verified && (
-          <button className="fab" onClick={() => setShowPost(true)}>
-            ＋
-          </button>
-        )}
+        <button className="fab" aria-label="Post an item" onClick={openPost}>
+          ＋
+        </button>
       </main>
+      {verifyPrompt && (
+        <VerifyPrompt
+          action={verifyPrompt}
+          status={verification.requestStatus}
+          checkStatus={verification.checkStatus}
+          close={() => setVerifyPrompt(null)}
+          verify={goVerify}
+        />
+      )}
       {showPost && <Post close={() => setShowPost(false)} submit={post} apiError={dataError} />}{" "}
       {selected && (
         <Item
@@ -334,6 +369,65 @@ function App() {
     </div>
   );
 }
+function VerifyPrompt({ action, status, checkStatus, close, verify }) {
+  const [checking, setChecking] = useState(false),
+    [note, setNote] = useState("");
+  const copy =
+    status === "pending"
+      ? {
+          title: "Your ID is still being reviewed",
+          body: `You'll be able to ${action} as soon as your student ID is approved. Until then you can browse everything on Needly.`,
+        }
+      : status === "rejected"
+        ? {
+            title: "Your ID wasn't approved",
+            body: `You need an approved student ID to ${action}. Upload a clearer photo of your ID and try again.`,
+            cta: "Resubmit my ID",
+          }
+        : {
+            title: "Verify your student ID first",
+            body: `Only verified students can ${action}. This keeps Needly safe from scams. Upload your student ID and we'll review it.`,
+            cta: "Upload my ID",
+          };
+  async function check() {
+    setChecking(true);
+    setNote("");
+    await checkStatus?.();
+    setChecking(false);
+    setNote("Still under review. We'll unlock this as soon as it's approved.");
+  }
+  return (
+    <div className="overlay top" onClick={close}>
+      <div className="modal verifyPrompt" role="dialog" aria-modal="true" aria-label={copy.title} onClick={(e) => e.stopPropagation()}>
+        <button className="x" aria-label="Close" onClick={close}>
+          ×
+        </button>
+        <div className="verifyIcon">◷</div>
+        <h2>{copy.title}</h2>
+        <p>{copy.body}</p>
+        {note && <p className="verifyNote">{note}</p>}
+        <div className="actions">
+          <button onClick={close}>Not now</button>
+          {copy.cta && (
+            <button className="primary" onClick={verify}>
+              {copy.cta}
+            </button>
+          )}
+          {status === "pending" && checkStatus && (
+            <button className="primary" onClick={check} disabled={checking}>
+              {checking ? "Checking…" : "Check status"}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+function budgetLabel(w) {
+  if (w.budget === null || w.budget === undefined) return "Open budget";
+  if (w.budget === 0) return "Budget FREE";
+  return `Budget ₦${w.budget.toLocaleString()}`;
+}
 function Sidebar({ page, setPage, user, open, close }) {
   useEffect(() => {
     if (!open) return;
@@ -347,7 +441,7 @@ function Sidebar({ page, setPage, user, open, close }) {
         ×
       </button>
       <div className="logo">↗ Needly</div>
-      <div className="verify">
+      <div className={user.verified ? "verify" : "verify pending"}>
         <b>{user.verified ? "✓ Verified student" : "◷ Verification pending"}</b>
         <small>{user.university}</small>
       </div>
@@ -394,7 +488,7 @@ function Search({ query, setQuery, go }) {
     </div>
   );
 }
-function Home({ user, items, query, setQuery, go, open, setShowPost }) {
+function Home({ user, items, query, setQuery, go, open, openPost, saved, toggleSave }) {
   return (
     <section>
       <div className="hero">
@@ -411,7 +505,7 @@ function Home({ user, items, query, setQuery, go, open, setShowPost }) {
             Give, swap or sell what you no longer need — starting with students
             at {user.university}.
           </p>
-          <button className="primary" onClick={() => user.verified ? setShowPost(true) : alert("Student verification is required before posting an item.")}>
+          <button className="primary" onClick={openPost}>
             ＋ Post an item
           </button>
         </div>
@@ -439,7 +533,7 @@ function Home({ user, items, query, setQuery, go, open, setShowPost }) {
       </div>
       <div className="grid">
         {items.slice(0, 4).map((x) => (
-          <Card key={x.id} x={x} open={open} />
+          <Card key={x.id} x={x} open={open} saved={saved.includes(x.id)} toggleSave={toggleSave} />
         ))}
       </div>
     </section>
@@ -545,7 +639,7 @@ function Card({ x, open, saved, toggleSave }) {
 }
 function itemMatchScore(want, item) {
   if (want.university !== item.university) return 0;
-  if (want.budget && item.mode === "Sell" && item.price > want.budget) return 0;
+  if (want.budget !== null && want.budget !== undefined && item.mode === "Sell" && item.price > want.budget) return 0;
   const stopWords = new Set(["and", "for", "the", "with", "need", "want", "one"]);
   const words = (value) =>
     new Set(
@@ -579,9 +673,7 @@ function Matches({ wants, items, userId, chat }) {
               <h3>{w.title}</h3>
               <p>
                 {w.university} ·{" "}
-                {w.budget
-                  ? `Budget ₦${w.budget.toLocaleString()}`
-                  : "Open budget"}
+                {budgetLabel(w)}
               </p>
               {items
                 .map((item) => ({ item, score: itemMatchScore(w, item) }))
@@ -634,15 +726,17 @@ function Want({ wants, createWant, removeWant, user, chat }) {
         />
         <input
           type="number"
+          min="0"
+          inputMode="numeric"
           value={b}
           onChange={(e) => setB(e.target.value)}
-          placeholder="Budget (optional)"
+          placeholder="Budget ₦ (optional, 0 = free)"
         />
         <button
           className="primary"
           onClick={async () => {
             if (!t) return;
-            if (await createWant({ title: t.trim(), budget: +b || 0 })) {
+            if (await createWant({ title: t.trim(), budget: b.trim() === "" ? null : Math.max(0, Math.round(+b) || 0) })) {
               setT("");
               setB("");
             }
@@ -658,9 +752,7 @@ function Want({ wants, createWant, removeWant, user, chat }) {
             <h3>{w.title}</h3>
             <p>
               📍 {w.university} ·{" "}
-              {w.budget
-                ? `Budget ₦${w.budget.toLocaleString()}`
-                : "Open budget"}
+              {budgetLabel(w)}
             </p>
             {w.owner_id === user.id ? (
               <button className="removeWant" onClick={() => removeWant(w.id)}>Delete request</button>
@@ -744,7 +836,7 @@ function Profile({ user, saved, logout, removeAccount }) {
           <div className="bigavatar">{user.name.slice(0, 2).toUpperCase()}</div>
           <h2>{user.name}</h2>
           <p>{user.university}</p>
-          <b className="verified">{user.verified ? "✓ Student verified" : "◷ Verification pending"}</b>
+          <b className={user.verified ? "verified" : "verified pending"}>{user.verified ? "✓ Student verified" : "◷ Verification pending"}</b>
           <div className="stats">
             <span>
               <b>0</b> Given

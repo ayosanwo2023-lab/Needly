@@ -19,3 +19,19 @@
   .menuBtn{display:grid;place-items:center;width:42px;height:42px;margin-right:10px;border:1px solid var(--line);border-radius:12px;background:#fff;color:var(--ink);font-size:20px;line-height:1}
   .menuClose{display:grid;place-items:center;position:absolute;top:14px;right:14px;width:38px;height:38px;border:0;border-radius:50%;background:#eef3ef;color:var(--ink);font-size:22px;line-height:1}
 }
+
+/* Unverified (ID pending) status shown in red */
+.verify.pending{background:#fdecea;color:var(--red)}
+.verify.pending small{color:#b5675f}
+.campus.pending{color:var(--red)}
+.campus.pending span{background:#fdecea}
+.verified.pending{color:var(--red);background:#fdecea}
+
+/* "Verify your ID" prompt: sits above every other pop-up */
+.overlay.top{z-index:40}
+.verifyPrompt{width:min(420px,100%);text-align:center}
+.verifyPrompt h2{margin:10px 0 6px;font-size:20px}
+.verifyPrompt p{color:var(--muted);font-size:13px;line-height:1.55;margin:0 0 6px}
+.verifyPrompt .verifyNote{color:var(--red);font-weight:700}
+.verifyPrompt .actions{justify-content:center;flex-wrap:wrap}
+.verifyIcon{width:54px;height:54px;border-radius:50%;margin:6px auto 0;display:grid;place-items:center;background:#fdecea;color:var(--red);font-size:26px}

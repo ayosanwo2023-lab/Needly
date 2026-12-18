@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { isConfigured, supabase } from './supabase';
 import './auth-gate.css';
+import { VerificationContext } from './verification-context';
 
 const UNIVERSITY = 'University of Ibadan';
 const BUCKET = 'student-id-documents';
@@ -435,7 +436,9 @@ export default function AuthGate({ children }) {
           )}
           <button type="button" className="review-signout" onClick={signOut}>Sign out</button>
         </div>
-        {children}
+        <VerificationContext.Provider value={{ requestStatus: request?.status || 'none', checkStatus: checkReviewStatus, busy }}>
+          {children}
+        </VerificationContext.Provider>
       </>
     );
   }
