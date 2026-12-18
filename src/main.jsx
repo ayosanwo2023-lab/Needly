@@ -51,7 +51,8 @@ function App() {
     [dataError, setDataError] = useState(""),
     [query, setQuery] = useState(""),
     [category, setCategory] = useState("All"),
-    [mode, setMode] = useState("All");
+    [mode, setMode] = useState("All"),
+    [menuOpen, setMenuOpen] = useState(false);
   useEffect(() => save("needly_user", user), [user]);
   useEffect(() => {
     if (!user?.id) return undefined;
@@ -240,11 +241,15 @@ function App() {
   if (!user) return null;
   return (
     <div className="app">
-      <Sidebar page={page} setPage={setPage} user={user} />
+      <Sidebar page={page} setPage={setPage} user={user} open={menuOpen} close={() => setMenuOpen(false)} />
+      {menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} />}
       <main>
         {dataError && <div className="empty" role="alert">{dataError}</div>}
         {dataLoading && <div className="empty">Loading the University of Ibadan marketplace…</div>}
         <header>
+          <button className="menuBtn" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+            ☰
+          </button>
           <div className="mobileLogo">Needly</div>
           <div className="campus">
             {user.verified ? "✓" : "◷"} {user.university} <span>{user.verified ? "Verified" : "Review pending"}</span>
@@ -329,9 +334,18 @@ function App() {
     </div>
   );
 }
-function Sidebar({ page, setPage, user }) {
+function Sidebar({ page, setPage, user, open, close }) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => e.key === "Escape" && close?.();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, close]);
   return (
-    <aside>
+    <aside className={open ? "open" : ""}>
+      <button className="menuClose" aria-label="Close menu" onClick={() => close?.()}>
+        ×
+      </button>
       <div className="logo">↗ Needly</div>
       <div className="verify">
         <b>{user.verified ? "✓ Verified student" : "◷ Verification pending"}</b>
@@ -347,7 +361,10 @@ function Sidebar({ page, setPage, user }) {
       ].map(([p, t]) => (
         <button
           className={page === p ? "nav active" : "nav"}
-          onClick={() => setPage(p)}
+          onClick={() => {
+            setPage(p);
+            close?.();
+          }}
           key={p}
         >
           {t}
