@@ -3,3 +3,9 @@
 
 /* Primary buttons inside pop-ups: ".actions button" (white) was overriding ".primary" (green), making Publish / Chat buttons white-on-white. */
 .actions .primary{border:0;background:var(--g);color:#fff}
+
+/* Listing cards: keep photos inside the photo area (tall photos covered the title) and size the save heart properly */
+.pic,.largepic{overflow:hidden}
+.largepic{position:relative}
+.pic img,.largepic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.pic button{display:grid;place-items:center;padding:0;font-size:17px;line-height:1;color:var(--red)}
