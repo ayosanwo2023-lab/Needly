@@ -376,17 +376,17 @@ function VerifyPrompt({ action, status, checkStatus, close, verify }) {
     status === "pending"
       ? {
           title: "Your ID is still being reviewed",
-          body: `You'll be able to ${action} as soon as your student ID is approved. Until then you can browse everything on Needly.`,
+          body: `You'll be able to ${action} as soon as your student ID is approved. Verification takes up to 24 hours, and you can browse everything on Needly in the meantime.`,
         }
       : status === "rejected"
         ? {
             title: "Your ID wasn't approved",
-            body: `You need an approved student ID to ${action}. Upload a clearer photo of your ID and try again.`,
+            body: `You need an approved student ID to ${action}. Upload a clearer photo of your ID and try again. Reviews take up to 24 hours.`,
             cta: "Resubmit my ID",
           }
         : {
             title: "Verify your student ID first",
-            body: `Only verified students can ${action}. This keeps Needly safe from scams. Upload your student ID and we'll review it.`,
+            body: `Only verified students can ${action}. This keeps Needly safe from scams. Upload your student ID and we'll review it. Verification takes up to 24 hours.`,
             cta: "Upload my ID",
           };
   async function check() {
@@ -394,7 +394,7 @@ function VerifyPrompt({ action, status, checkStatus, close, verify }) {
     setNote("");
     await checkStatus?.();
     setChecking(false);
-    setNote("Still under review. We'll unlock this as soon as it's approved.");
+    setNote("Still under review (it can take up to 24 hours). We'll unlock this as soon as it's approved.");
   }
   return (
     <div className="overlay top" onClick={close}>

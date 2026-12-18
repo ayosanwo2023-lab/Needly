@@ -413,10 +413,10 @@ export default function AuthGate({ children }) {
             <b>{request?.status === 'rejected' ? 'ID review rejected' : 'Verification pending'}</b>
             <span>
               {request?.status === 'rejected'
-                ? 'Browse freely, but you need approval before posting or chatting.'
+                ? 'Browse freely, but you need approval before posting or chatting. Resubmit a clearer photo; reviews take up to 24 hours.'
                 : request?.status === 'pending'
-                  ? 'Browse freely while your ID is reviewed. Posting and chatting unlock after approval.'
-                  : 'Browse freely. Submit your student ID to unlock posting and chatting.'}
+                  ? 'Browse freely while your ID is reviewed. Verification takes up to 24 hours, then posting and chatting unlock.'
+                  : 'Browse freely. Submit your student ID to unlock posting and chatting. Verification takes up to 24 hours.'}
             </span>
           </div>
           {!request && (
@@ -471,7 +471,7 @@ export default function AuthGate({ children }) {
         {phase === 'signed-out' && (
           <>
             <h1>{authMode === 'signup' ? 'Create your Needly account.' : 'Welcome back to Needly.'}</h1>
-            <p>{authMode === 'signup' ? 'Create an account with your University of Ibadan email. Confirm the email, then submit your student ID for manual review.' : 'Sign in with the University of Ibadan email you used to create your Needly account.'}</p>
+            <p>{authMode === 'signup' ? 'Create an account with your University of Ibadan email. Confirm the email, then submit your student ID for manual review (takes up to 24 hours).' : 'Sign in with the University of Ibadan email you used to create your Needly account.'}</p>
             <div className="auth-modes" role="tablist" aria-label="Account access">
               <button type="button" role="tab" aria-selected={authMode === 'signup'} className={authMode === 'signup' ? 'auth-mode auth-mode-active' : 'auth-mode'} onClick={() => { setAuthMode('signup'); setError(''); setMessage(''); }}>Create account</button>
               <button type="button" role="tab" aria-selected={authMode === 'signin'} className={authMode === 'signin' ? 'auth-mode auth-mode-active' : 'auth-mode'} onClick={() => { setAuthMode('signin'); setError(''); setMessage(''); }}>Sign in</button>
@@ -495,14 +495,14 @@ export default function AuthGate({ children }) {
             {!request && (
               <form onSubmit={submitId} className="auth-form">
                 <label>Student ID card<input name="idCard" type="file" accept="image/jpeg,image/png,application/pdf" required /></label>
-                <p className="auth-note">JPG, PNG, or PDF up to 5 MB. Only the review process should access this private file.</p>
+                <p className="auth-note">JPG, PNG, or PDF up to 5 MB. Verification takes up to 24 hours. Only the review process should access this private file.</p>
                 {error && <p className="auth-error" role="alert">{error}</p>}
                 <button className="auth-primary" type="submit" disabled={busy}>{busy ? 'Submitting…' : 'Submit ID for review'}</button>
               </form>
             )}
             {request?.status === 'pending' && (
               <>
-                <p className="auth-message" role="status">Your ID is submitted and waiting for manual review. Marketplace access will unlock after approval.</p>
+                <p className="auth-message" role="status">Your ID is submitted and waiting for manual review, which takes up to 24 hours. Marketplace access will unlock after approval.</p>
                 {error && <p className="auth-error" role="alert">{error}</p>}
                 <button className="auth-secondary" onClick={checkReviewStatus} disabled={busy}>{busy ? 'Checking…' : 'Check review status'}</button>
               </>
