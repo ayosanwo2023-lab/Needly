@@ -73,13 +73,10 @@ export async function fetchMarketplace(userId) {
     const messageRows = unwrap(messageResult) || [];
     chats = conversationRows.map((row) => ({
       id: row.id,
-      itemId: row.listing_id || row.wanted_item_id,
-      wantId: row.wanted_item_id || null,
-      isWant: Boolean(row.wanted_item_id) || String(row.item_title || '').startsWith('Want: '),
       role: row.buyer_id === userId ? 'buyer' : 'seller',
       createdAt: Date.parse(row.created_at) || 0,
+      withId: row.buyer_id === userId ? row.seller_id : row.buyer_id,
       with: row.buyer_id === userId ? row.seller_name : row.buyer_name,
-      itemTitle: row.item_title,
       messages: messageRows
         .filter((message) => message.conversation_id === row.id)
         .map((message) => ({
@@ -87,6 +84,9 @@ export async function fetchMarketplace(userId) {
           from: message.sender_id === userId ? 'me' : 'them',
           text: message.body,
           at: Date.parse(message.created_at) || 0,
+          ref: message.ref_kind
+            ? { kind: message.ref_kind, id: message.ref_id, title: message.ref_title }
+            : null,
         })),
     }));
     // most recently active conversation first
@@ -248,87 +248,86 @@ export async function submitReport(listingId, reason, userId) {
   );
 }
 
-async function existingConversation(query) {
-  const { data, error } = await query.maybeSingle();
-  if (error) throw error;
-  return data;
-}
+const firstName = (name) => String(name || '').trim().split(/\s+/)[0] || 'there';
 
-export async function startListingConversation(item, user) {
-  const found = await existingConversation(
-    supabase
+// One chat per pair of students: find it (either direction) or create it.
+async function getOrCreateConversation(user, otherId, otherName) {
+  const find = async () => {
+    const { data, error } = await supabase
       .from('conversations')
       .select('*')
-      .eq('listing_id', item.id)
-      .eq('buyer_id', user.id),
-  );
+      .or(
+        `and(buyer_id.eq.${user.id},seller_id.eq.${otherId}),and(buyer_id.eq.${otherId},seller_id.eq.${user.id})`,
+      )
+      .limit(1);
+    if (error) throw error;
+    return data?.[0] || null;
+  };
+  const found = await find();
   if (found) return found;
-
-  return unwrap(
-    await supabase
-      .from('conversations')
-      .insert({
-        listing_id: item.id,
-        buyer_id: user.id,
-        seller_id: item.owner_id,
-        buyer_name: user.name,
-        seller_name: item.owner,
-        item_title: item.title,
-      })
-      .select('*')
-      .single(),
-  );
+  const { data, error } = await supabase
+    .from('conversations')
+    .insert({
+      buyer_id: user.id,
+      seller_id: otherId,
+      buyer_name: user.name,
+      seller_name: otherName,
+    })
+    .select('*')
+    .single();
+  if (!error) return data;
+  // two taps at once: the other insert won, so use that chat
+  const again = await find();
+  if (again) return again;
+  throw error;
 }
 
-function wantIntroMessage(want) {
-  const firstName = String(want.owner || '').trim().split(/\s+/)[0] || 'there';
-  return `Hi ${firstName}! I saw your request for "${want.title}" and I have one. When and where on campus would suit you to meet?`;
-}
-
-export async function startWantConversation(want, user) {
-  let conversation = await existingConversation(
-    supabase
-      .from('conversations')
-      .select('*')
-      .eq('wanted_item_id', want.id)
-      .eq('seller_id', user.id),
-  );
-  if (!conversation) {
-    conversation = unwrap(
-      await supabase
-        .from('conversations')
-        .insert({
-          wanted_item_id: want.id,
-          buyer_id: want.owner_id,
-          seller_id: user.id,
-          buyer_name: want.owner,
-          seller_name: user.name,
-          item_title: `Want: ${want.title}`,
-        })
-        .select('*')
-        .single(),
-    );
-  }
-
-  // Send the automatic first message once (also repairs a chat that was created but never got one).
+// Sends the automatic opening message (with its quoted card) once per item/want.
+async function introduce(conversation, user, kind, ref, body) {
   const existing = await supabase
     .from('messages')
     .select('id')
     .eq('conversation_id', conversation.id)
+    .eq('sender_id', user.id)
+    .eq('ref_kind', kind)
+    .eq('ref_id', ref.id)
     .limit(1);
   if (existing.error) throw existing.error;
   if (!existing.data?.length) {
-    await sendChatMessage(conversation.id, wantIntroMessage(want), user.id);
+    await sendChatMessage(conversation.id, body, user.id, { kind, id: ref.id, title: ref.title });
   }
+}
+
+export async function startListingConversation(item, user) {
+  const conversation = await getOrCreateConversation(user, item.owner_id, item.owner);
+  await introduce(
+    conversation,
+    user,
+    'listing',
+    item,
+    `Hi ${firstName(item.owner)}! Is this still available? When and where on campus could we meet?`,
+  );
+  return conversation;
+}
+
+export async function startWantConversation(want, user) {
+  const conversation = await getOrCreateConversation(user, want.owner_id, want.owner);
+  await introduce(
+    conversation,
+    user,
+    'want',
+    want,
+    `Hi ${firstName(want.owner)}! I saw your request and I have one. When and where on campus would suit you to meet?`,
+  );
   return conversation;
 }
 
 // The requester confirms they received what they wanted: close the request, then tell everyone who replied.
-export async function markWantReceived(wantId, userId, chatIds = []) {
+export async function markWantReceived(want, userId, chatIds = []) {
   const closed = await supabase
     .from('wanted_items')
     .update({ status: 'fulfilled' })
-    .eq('id', wantId)
+    .eq('id', want.id)
     .eq('user_id', userId)
     .select('id');
   if (closed.error) throw closed.error;
@@ -337,19 +336,20 @@ export async function markWantReceived(wantId, userId, chatIds = []) {
     chatIds.map((id) =>
       sendChatMessage(
         id,
-        "✅ I got what I needed — thank you! I'm closing this request.",
+        `✅ I got "${want.title}" — thank you! I'm closing this request.`,
         userId,
       ),
     ),
   );
 }
 
-export async function sendChatMessage(conversationId, body, userId) {
+export async function sendChatMessage(conversationId, body, userId, ref = null) {
   unwrap(
     await supabase.from('messages').insert({
       conversation_id: conversationId,
       sender_id: userId,
       body,
+      ...(ref ? { ref_kind: ref.kind, ref_id: ref.id, ref_title: ref.title } : {}),
     }),
   );
 }

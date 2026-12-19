@@ -103,3 +103,16 @@
   .chatPage.threadOpen .chat{height:calc(100dvh - 104px);min-height:340px}
   .inChat .fab{display:none}
 }
+
+/* quoted listing / want card inside a chat message (WhatsApp-style reply) */
+.msgs .me,.msgs .them{white-space:pre-wrap}
+.quote{display:flex;flex-direction:column;gap:2px;margin:-2px -4px 8px;padding:8px 10px;border-radius:10px;border-left:4px solid var(--g);background:rgba(0,0,0,.07);font-size:13px;white-space:normal;text-align:left}
+.me .quote{background:rgba(255,255,255,.2);border-left-color:#fff}
+.quote small{font-size:11px;opacity:.75;font-weight:700;letter-spacing:.3px}
+.quote b{font-size:14px;overflow-wrap:anywhere}
+.quote.closed{opacity:.8}
+.quoteState{font-size:12px;font-weight:700;opacity:.9;margin-top:4px}
+.quoteAction,.quoteLink{align-self:flex-start;margin-top:6px;border:0;border-radius:8px;padding:7px 12px;font:inherit;font-size:13px;font-weight:800;cursor:pointer}
+.quoteAction{background:var(--g);color:#fff}
+.quoteLink{background:#fff;color:var(--g);border:1px solid var(--g)}
+.me .quoteAction{background:#fff;color:var(--g)}

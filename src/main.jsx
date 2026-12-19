@@ -56,21 +56,31 @@ function timeLabel(ms) {
     return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   return d.toLocaleDateString([], { month: "short", day: "numeric" });
 }
+// has this person told me they have the want (a message from them quoting it)?
+const repliedTo = (c, wantId) => c.messages.some((m) => m.from === "them" && m.ref && m.ref.kind === "want" && m.ref.id === wantId);
+// have I told them I have it?
+const iRepliedTo = (c, wantId) => c.messages.some((m) => m.from === "me" && m.ref && m.ref.kind === "want" && m.ref.id === wantId);
 const initials = (name) => String(name || "ST").trim().slice(0, 2).toUpperCase();
-function buildNotifications(chats, unreadByChat, seen, ready) {
+function buildNotifications(chats, unreadByChat, reads, ready, wants, userId) {
   if (!ready) return [];
   const list = [];
   chats.forEach((c) => {
     const unread = unreadByChat[c.id] || 0;
-    const wantTitle = String(c.itemTitle || "").replace(/^Want: /, "");
-    if (c.isWant && c.role === "buyer" && !seen.includes(`r:${c.id}`)) {
-      list.push({ id: `r:${c.id}`, chatId: c.id, kind: "response", unseen: true, title: `${c.with} has what you wanted`, text: `“${wantTitle}” · tap to chat`, at: c.createdAt });
-    } else if (!c.isWant && c.role === "seller" && !c.messages.length && !seen.includes(`i:${c.id}`)) {
-      list.push({ id: `i:${c.id}`, chatId: c.id, kind: "interest", unseen: true, title: `${c.with} is interested`, text: `“${c.itemTitle}”`, at: c.createdAt });
-    } else if (unread) {
-      const last = c.messages[c.messages.length - 1];
+    if (!unread) return;
+    const fresh = c.messages.filter((m) => m.from === "them" && m.at > (reads[c.id] || 0));
+    const last = fresh[fresh.length - 1];
+    // someone answered my want
+    const answered = [...fresh].reverse().find(
+      (m) => m.ref && m.ref.kind === "want" && wants.some((w) => w.id === m.ref.id && w.owner_id === userId),
+    );
+    // someone is interested in one of my listings
+    const interested = [...fresh].reverse().find((m) => m.ref && m.ref.kind === "listing");
+    if (answered)
+      list.push({ id: `m:${c.id}:${answered.at}`, chatId: c.id, kind: "response", unseen: true, title: `${c.with} has what you wanted`, text: `“${answered.ref.title}” · tap to chat`, at: last.at });
+    else if (interested)
+      list.push({ id: `m:${c.id}:${interested.at}`, chatId: c.id, kind: "interest", unseen: true, title: `${c.with} is interested`, text: `“${interested.ref.title}”`, at: last.at });
+    else
       list.push({ id: `m:${c.id}:${last.at}`, chatId: c.id, kind: "message", unseen: true, title: c.with, text: unread > 1 ? `${unread} new messages` : last.text, at: last.at });
-    }
   });
   return list.sort((a, b) => b.at - a.at).slice(0, 20);
 }
@@ -92,7 +102,6 @@ function App() {
     [verifyPrompt, setVerifyPrompt] = useState(null),
     [activeChat, setActiveChat] = useState(null),
     [reads, setReads] = useState({}),
-    [seen, setSeen] = useState([]),
     [readsReady, setReadsReady] = useState(false),
     [bellOpen, setBellOpen] = useState(false);
   const verification = useContext(VerificationContext);
@@ -146,13 +155,6 @@ function App() {
       setReads(seed);
       save(`needly_reads_${user.id}`, seed);
     }
-    const storedSeen = load(`needly_seen_${user.id}`, null);
-    if (storedSeen) setSeen(storedSeen);
-    else {
-      const seedSeen = chats.flatMap((c) => [`r:${c.id}`, `i:${c.id}`]);
-      setSeen(seedSeen);
-      save(`needly_seen_${user.id}`, seedSeen);
-    }
     setReadsReady(true);
   }, [user?.id, dataLoading, chats, readsReady]);
   function markRead(chat) {
@@ -162,15 +164,6 @@ function App() {
       if ((cur[chat.id] || 0) >= t) return cur;
       const next = { ...cur, [chat.id]: t };
       save(`needly_reads_${user.id}`, next);
-      return next;
-    });
-  }
-  function markSeen(ids) {
-    setSeen((cur) => {
-      const add = ids.filter((id) => !cur.includes(id));
-      if (!add.length) return cur;
-      const next = [...cur, ...add];
-      save(`needly_seen_${user.id}`, next);
       return next;
     });
   }
@@ -185,8 +178,8 @@ function App() {
   }, [chats, reads, readsReady]);
   const unreadTotal = Object.values(unreadByChat).reduce((a, b) => a + b, 0);
   const notifications = useMemo(
-    () => buildNotifications(chats, unreadByChat, seen, readsReady),
-    [chats, unreadByChat, seen, readsReady],
+    () => buildNotifications(chats, unreadByChat, reads, readsReady, wants, user?.id),
+    [chats, unreadByChat, reads, readsReady, wants, user?.id],
   );
   const bellCount = notifications.filter((n) => n.unseen).length;
   useEffect(() => {
@@ -200,7 +193,6 @@ function App() {
     const c = chats.find((x) => x.id === activeChat);
     if (c) {
       markRead(c);
-      markSeen([`r:${c.id}`, `i:${c.id}`]);
     }
   }, [page, activeChat, chats, readsReady]);
   useEffect(() => {
@@ -217,7 +209,6 @@ function App() {
   }
   function markAllRead() {
     chats.forEach(markRead);
-    markSeen(chats.flatMap((c) => [`r:${c.id}`, `i:${c.id}`]));
   }
   function navigate(p) {
     if (p === "chat") setActiveChat(null);
@@ -329,8 +320,10 @@ function App() {
     if (!user?.verified) return;
     if (!window.confirm("Mark this request as received? It will leave the Want list and the students who replied will be told.")) return;
     try {
-      const chatIds = chats.filter((c) => c.wantId === wantId && c.role === "buyer").map((c) => c.id);
-      await markWantReceived(wantId, user.id, chatIds);
+      const want = wants.find((w) => w.id === wantId);
+      if (!want) return;
+      const chatIds = chats.filter((c) => repliedTo(c, wantId)).map((c) => c.id);
+      await markWantReceived(want, user.id, chatIds);
       setWants((current) => current.filter((want) => want.id !== wantId));
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
@@ -522,6 +515,9 @@ function App() {
             activeId={activeChat}
             setActiveId={setActiveChat}
             unreadByChat={unreadByChat}
+            items={items}
+            openItem={setSelected}
+            userId={user.id}
             confirmReceived={confirmReceived}
           />
         )}{" "}
@@ -953,7 +949,7 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
             </p>
             {w.owner_id === user.id ? (
               (() => {
-                const replies = chats.filter((c) => c.wantId === w.id && c.role === "buyer");
+                const replies = chats.filter((c) => repliedTo(c, w.id));
                 return (
                   <>
                     {replies.length > 0 && (
@@ -975,7 +971,7 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
               })()
             ) : (
               (() => {
-                const mine = chats.find((c) => c.wantId === w.id && c.role === "seller");
+                const mine = chats.find((c) => iRepliedTo(c, w.id));
                 return mine ? (
                   <button onClick={() => openChat(mine.id)}>Open chat</button>
                 ) : (
@@ -989,7 +985,7 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
     </section>
   );
 }
-function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, unreadByChat = {}, confirmReceived }) {
+function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, unreadByChat = {}, confirmReceived, items = [], openItem, userId }) {
   const [text, setText] = useState("");
   const msgsRef = useRef(null);
   const c = chats.find((x) => x.id === activeId) || null;
@@ -1006,8 +1002,38 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
         </div>
       </section>
     );
-  const wantOpen = Boolean(c?.isWant && c.wantId && wants.some((w) => w.id === c.wantId));
-  const wantClosed = Boolean(c?.isWant && !loading && !wantOpen);
+  // the quoted card above a message: the listing or want it is about
+  function quoteCard(m) {
+    const r = m.ref;
+    if (!r) return null;
+    if (r.kind === "listing") {
+      const it = items.find((x) => x.id === r.id);
+      return (
+        <div className="quote" key="q">
+          <small>📦 Item</small>
+          <b>{r.title}</b>
+          {it && openItem && (
+            <button className="quoteLink" onClick={() => openItem(it)}>View item</button>
+          )}
+        </div>
+      );
+    }
+    const w = wants.find((x) => x.id === r.id);
+    const closed = !loading && !w;
+    return (
+      <div className={"quote want" + (closed ? " closed" : "")} key="q">
+        <small>🙋 Want</small>
+        <b>{r.title}</b>
+        {closed && <span className="quoteState">✓ Closed</span>}
+        {w && w.owner_id === userId && m.from === "them" && (
+          <button className="quoteAction" onClick={() => confirmReceived(w.id)}>✓ I got it</button>
+        )}
+        {w && w.owner_id !== userId && m.from === "me" && (
+          <span className="quoteState">Waiting for {c.with} to confirm</span>
+        )}
+      </div>
+    );
+  }
   async function send() {
     const body = text.trim();
     if (!body || !c) return;
@@ -1019,7 +1045,7 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
         <div>
           <small>MESSAGES</small>
           <h1>Chats</h1>
-          <p>Talk directly about the item. Report anything suspicious.</p>
+          <p>One chat per student. Report anything suspicious.</p>
         </div>
       </div>
       <div className={c ? "chatLayout threadOpen" : "chatLayout"}>
@@ -1037,7 +1063,6 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
                 <span className="avatar">{initials(x.with)}</span>
                 <span className="chatRowText">
                   <b>{x.with}</b>
-                  <small className="chatRowItem">{x.itemTitle}</small>
                   <small className="chatRowPreview">
                     {last ? `${last.from === "me" ? "You: " : ""}${last.text}` : "No messages yet"}
                   </small>
@@ -1059,27 +1084,14 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
               <span className="avatar">{initials(c.with)}</span>
               <div>
                 <b>{c.with}</b>
-                <small>✓ Verified student · {c.itemTitle}</small>
+                <small>✓ Verified student</small>
               </div>
             </div>
-            {c.isWant && wantOpen && c.role === "buyer" && (
-              <div className="wantBar">
-                <span>Got what you asked for? Confirm it so this request leaves the Want List and everyone who replied is told.</span>
-                <button className="primary" onClick={() => confirmReceived(c.wantId)}>
-                  ✓ I got it
-                </button>
-              </div>
-            )}
-            {c.isWant && wantOpen && c.role === "seller" && (
-              <div className="wantBar info">
-                You told {c.with} you have this. Agree a time and a public place on campus to meet. They'll confirm here once they've received it.
-              </div>
-            )}
-            {wantClosed && <div className="wantBar done">✓ This request is closed.</div>}
             <div className="msgs" ref={msgsRef}>
               {c.messages.length === 0 && <div className="msgsEmpty">No messages yet. Say hi 👋</div>}
               {c.messages.map((m) => (
                 <div className={m.from === "me" ? "me" : "them"} key={m.id}>
+                  {quoteCard(m)}
                   {m.text}
                 </div>
               ))}
