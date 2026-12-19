@@ -74,15 +74,25 @@ export async function fetchMarketplace(userId) {
     chats = conversationRows.map((row) => ({
       id: row.id,
       itemId: row.listing_id || row.wanted_item_id,
+      wantId: row.wanted_item_id || null,
+      isWant: Boolean(row.wanted_item_id) || String(row.item_title || '').startsWith('Want: '),
+      role: row.buyer_id === userId ? 'buyer' : 'seller',
+      createdAt: Date.parse(row.created_at) || 0,
       with: row.buyer_id === userId ? row.seller_name : row.buyer_name,
       itemTitle: row.item_title,
       messages: messageRows
         .filter((message) => message.conversation_id === row.id)
         .map((message) => ({
+          id: message.id,
           from: message.sender_id === userId ? 'me' : 'them',
           text: message.body,
+          at: Date.parse(message.created_at) || 0,
         })),
     }));
+    // most recently active conversation first
+    const lastActivity = (chat) =>
+      chat.messages.length ? chat.messages[chat.messages.length - 1].at : chat.createdAt;
+    chats.sort((a, b) => lastActivity(b) - lastActivity(a));
   }
 
   return {
@@ -270,29 +280,67 @@ export async function startListingConversation(item, user) {
   );
 }
 
+function wantIntroMessage(want) {
+  const firstName = String(want.owner || '').trim().split(/\s+/)[0] || 'there';
+  return `Hi ${firstName}! I saw your request for "${want.title}" and I have one. When and where on campus would suit you to meet?`;
+}
+
 export async function startWantConversation(want, user) {
-  const found = await existingConversation(
+  let conversation = await existingConversation(
     supabase
       .from('conversations')
       .select('*')
       .eq('wanted_item_id', want.id)
       .eq('seller_id', user.id),
   );
-  if (found) return found;
+  if (!conversation) {
+    conversation = unwrap(
+      await supabase
+        .from('conversations')
+        .insert({
+          wanted_item_id: want.id,
+          buyer_id: want.owner_id,
+          seller_id: user.id,
+          buyer_name: want.owner,
+          seller_name: user.name,
+          item_title: `Want: ${want.title}`,
+        })
+        .select('*')
+        .single(),
+    );
+  }
 
-  return unwrap(
-    await supabase
-      .from('conversations')
-      .insert({
-        wanted_item_id: want.id,
-        buyer_id: want.owner_id,
-        seller_id: user.id,
-        buyer_name: want.owner,
-        seller_name: user.name,
-        item_title: `Want: ${want.title}`,
-      })
-      .select('*')
-      .single(),
+  // Send the automatic first message once (also repairs a chat that was created but never got one).
+  const existing = await supabase
+    .from('messages')
+    .select('id')
+    .eq('conversation_id', conversation.id)
+    .limit(1);
+  if (existing.error) throw existing.error;
+  if (!existing.data?.length) {
+    await sendChatMessage(conversation.id, wantIntroMessage(want), user.id);
+  }
+  return conversation;
+}
+
+// The requester confirms they received what they wanted: close the request, then tell everyone who replied.
+export async function markWantReceived(wantId, userId, chatIds = []) {
+  const closed = await supabase
+    .from('wanted_items')
+    .update({ status: 'fulfilled' })
+    .eq('id', wantId)
+    .eq('user_id', userId)
+    .select('id');
+  if (closed.error) throw closed.error;
+  if (!closed.data?.length) throw new Error('Could not close this request.');
+  await Promise.allSettled(
+    chatIds.map((id) =>
+      sendChatMessage(
+        id,
+        "✅ I got what I needed — thank you! I'm closing this request.",
+        userId,
+      ),
+    ),
   );
 }
 

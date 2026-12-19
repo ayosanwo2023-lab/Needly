@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "./supabase";
 import AuthGate from "./AuthGate";
@@ -7,6 +7,7 @@ import {
   createListing,
   createWant,
   fetchMarketplace,
+  markWantReceived,
   sendChatMessage,
   startListingConversation,
   startWantConversation,
@@ -37,7 +38,41 @@ function load(k, f) {
   }
 }
 function save(k, v) {
-  localStorage.setItem(k, JSON.stringify(v));
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* storage unavailable (private mode): the app still works, unread state just won't persist */
+  }
+}
+// ---- unread + notifications (worked out from the chats already loaded; the "last read" mark is kept on this device)
+const latestFromThem = (c) =>
+  c.messages.reduce((t, m) => (m.from === "them" && m.at > t ? m.at : t), 0);
+const unreadOf = (c, reads) =>
+  c.messages.filter((m) => m.from === "them" && m.at > (reads[c.id] || 0)).length;
+function timeLabel(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  if (d.toDateString() === new Date().toDateString())
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString([], { month: "short", day: "numeric" });
+}
+const initials = (name) => String(name || "ST").trim().slice(0, 2).toUpperCase();
+function buildNotifications(chats, unreadByChat, seen, ready) {
+  if (!ready) return [];
+  const list = [];
+  chats.forEach((c) => {
+    const unread = unreadByChat[c.id] || 0;
+    const wantTitle = String(c.itemTitle || "").replace(/^Want: /, "");
+    if (c.isWant && c.role === "buyer" && !seen.includes(`r:${c.id}`)) {
+      list.push({ id: `r:${c.id}`, chatId: c.id, kind: "response", unseen: true, title: `${c.with} has what you wanted`, text: `“${wantTitle}” · tap to chat`, at: c.createdAt });
+    } else if (!c.isWant && c.role === "seller" && !c.messages.length && !seen.includes(`i:${c.id}`)) {
+      list.push({ id: `i:${c.id}`, chatId: c.id, kind: "interest", unseen: true, title: `${c.with} is interested`, text: `“${c.itemTitle}”`, at: c.createdAt });
+    } else if (unread) {
+      const last = c.messages[c.messages.length - 1];
+      list.push({ id: `m:${c.id}:${last.at}`, chatId: c.id, kind: "message", unseen: true, title: c.with, text: unread > 1 ? `${unread} new messages` : last.text, at: last.at });
+    }
+  });
+  return list.sort((a, b) => b.at - a.at).slice(0, 20);
 }
 function App() {
   const [user, setUser] = useState(() => load("needly_user", null)),
@@ -54,8 +89,14 @@ function App() {
     [category, setCategory] = useState("All"),
     [mode, setMode] = useState("All"),
     [menuOpen, setMenuOpen] = useState(false),
-    [verifyPrompt, setVerifyPrompt] = useState(null);
+    [verifyPrompt, setVerifyPrompt] = useState(null),
+    [activeChat, setActiveChat] = useState(null),
+    [reads, setReads] = useState({}),
+    [seen, setSeen] = useState([]),
+    [readsReady, setReadsReady] = useState(false),
+    [bellOpen, setBellOpen] = useState(false);
   const verification = useContext(VerificationContext);
+  const baseTitle = useRef(document.title || "Needly");
   useEffect(() => save("needly_user", user), [user]);
   useEffect(() => {
     if (!user?.id) return undefined;
@@ -83,11 +124,105 @@ function App() {
       .on("postgres_changes", { event: "*", schema: "public", table: "conversations" }, loadMarketplace)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages" }, loadMarketplace)
       .subscribe();
+    // Safety net if the live connection drops (common on mobile data): refresh when the tab is shown again and every 45s.
+    const refresh = () => document.visibilityState === "visible" && loadMarketplace();
+    document.addEventListener("visibilitychange", refresh);
+    const poll = window.setInterval(refresh, 45000);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", refresh);
+      window.clearInterval(poll);
       supabase.removeChannel(channel);
     };
   }, [user?.id]);
+  // First load on this device: treat existing chats as already read so old messages don't all show as new.
+  useEffect(() => {
+    if (!user?.id || dataLoading || readsReady) return;
+    const storedReads = load(`needly_reads_${user.id}`, null);
+    if (storedReads) setReads(storedReads);
+    else {
+      const seed = {};
+      chats.forEach((c) => (seed[c.id] = latestFromThem(c)));
+      setReads(seed);
+      save(`needly_reads_${user.id}`, seed);
+    }
+    const storedSeen = load(`needly_seen_${user.id}`, null);
+    if (storedSeen) setSeen(storedSeen);
+    else {
+      const seedSeen = chats.flatMap((c) => [`r:${c.id}`, `i:${c.id}`]);
+      setSeen(seedSeen);
+      save(`needly_seen_${user.id}`, seedSeen);
+    }
+    setReadsReady(true);
+  }, [user?.id, dataLoading, chats, readsReady]);
+  function markRead(chat) {
+    const t = latestFromThem(chat);
+    if (!t) return;
+    setReads((cur) => {
+      if ((cur[chat.id] || 0) >= t) return cur;
+      const next = { ...cur, [chat.id]: t };
+      save(`needly_reads_${user.id}`, next);
+      return next;
+    });
+  }
+  function markSeen(ids) {
+    setSeen((cur) => {
+      const add = ids.filter((id) => !cur.includes(id));
+      if (!add.length) return cur;
+      const next = [...cur, ...add];
+      save(`needly_seen_${user.id}`, next);
+      return next;
+    });
+  }
+  const unreadByChat = useMemo(() => {
+    const out = {};
+    if (readsReady)
+      chats.forEach((c) => {
+        const n = unreadOf(c, reads);
+        if (n) out[c.id] = n;
+      });
+    return out;
+  }, [chats, reads, readsReady]);
+  const unreadTotal = Object.values(unreadByChat).reduce((a, b) => a + b, 0);
+  const notifications = useMemo(
+    () => buildNotifications(chats, unreadByChat, seen, readsReady),
+    [chats, unreadByChat, seen, readsReady],
+  );
+  const bellCount = notifications.filter((n) => n.unseen).length;
+  useEffect(() => {
+    document.title = unreadTotal
+      ? `(${unreadTotal > 99 ? "99+" : unreadTotal}) ${baseTitle.current}`
+      : baseTitle.current;
+  }, [unreadTotal]);
+  // Reading a conversation marks it read (also when a new message arrives while it is open).
+  useEffect(() => {
+    if (page !== "chat" || !activeChat || !readsReady) return;
+    const c = chats.find((x) => x.id === activeChat);
+    if (c) {
+      markRead(c);
+      markSeen([`r:${c.id}`, `i:${c.id}`]);
+    }
+  }, [page, activeChat, chats, readsReady]);
+  useEffect(() => {
+    if (!bellOpen) return undefined;
+    const onKey = (e) => e.key === "Escape" && setBellOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [bellOpen]);
+  function openChat(chatId) {
+    setActiveChat(chatId);
+    setPage("chat");
+    setBellOpen(false);
+    setMenuOpen(false);
+  }
+  function markAllRead() {
+    chats.forEach(markRead);
+    markSeen(chats.flatMap((c) => [`r:${c.id}`, `i:${c.id}`]));
+  }
+  function navigate(p) {
+    if (p === "chat") setActiveChat(null);
+    setPage(p);
+  }
   const filtered = useMemo(
     () =>
       items.filter(
@@ -124,10 +259,11 @@ function App() {
       return;
     }
     try {
-      await startListingConversation(item, user);
+      const conversation = await startListingConversation(item, user);
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
       setSelected(null);
+      setActiveChat(conversation.id);
       setPage("chat");
       setDataError("");
     } catch (error) {
@@ -140,9 +276,10 @@ function App() {
       return;
     }
     try {
-      await startWantConversation(want, user);
+      const conversation = await startWantConversation(want, user);
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
+      setActiveChat(conversation.id);
       setPage("chat");
       setDataError("");
     } catch (error) {
@@ -185,6 +322,21 @@ function App() {
       setDataError("");
     } catch (error) {
       setDataError(error.message || "Could not delete the request.");
+    }
+  }
+
+  async function confirmReceived(wantId) {
+    if (!user?.verified) return;
+    if (!window.confirm("Mark this request as received? It will leave the Want list and the students who replied will be told.")) return;
+    try {
+      const chatIds = chats.filter((c) => c.wantId === wantId && c.role === "buyer").map((c) => c.id);
+      await markWantReceived(wantId, user.id, chatIds);
+      setWants((current) => current.filter((want) => want.id !== wantId));
+      const data = await fetchMarketplace(user.id);
+      setChats(data.chats);
+      setDataError("");
+    } catch (error) {
+      setDataError(error.message || "Could not mark this request as received.");
     }
   }
 
@@ -266,8 +418,8 @@ function App() {
   }
   if (!user) return null;
   return (
-    <div className="app">
-      <Sidebar page={page} setPage={setPage} user={user} open={menuOpen} close={() => setMenuOpen(false)} />
+    <div className={page === "chat" ? "app inChat" : "app"}>
+      <Sidebar page={page} setPage={navigate} user={user} open={menuOpen} close={() => setMenuOpen(false)} badges={{ chat: unreadTotal }} />
       {menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} />}
       <main>
         {dataError && <div className="empty" role="alert">{dataError}</div>}
@@ -275,15 +427,45 @@ function App() {
         <header>
           <button className="menuBtn" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
             ☰
+            {unreadTotal > 0 && <i className="dot" />}
           </button>
           <div className="mobileLogo">Needly</div>
           <div className={user.verified ? "campus" : "campus pending"}>
             {user.verified ? "✓" : "◷"} {user.university} <span>{user.verified ? "Verified" : "Review pending"}</span>
           </div>
+          <button className="bell" aria-label={bellCount ? `Notifications, ${bellCount} new` : "Notifications"} aria-expanded={bellOpen} onClick={() => setBellOpen((v) => !v)}>
+            🔔
+            {bellCount > 0 && <i className="badge">{bellCount > 9 ? "9+" : bellCount}</i>}
+          </button>
           <button className="avatar" onClick={() => setPage("profile")}>
             {user.name.slice(0, 2).toUpperCase()}
           </button>
         </header>
+        {bellOpen && (
+          <>
+            <div className="notifScrim" onClick={() => setBellOpen(false)} />
+            <div className="notifPanel" role="dialog" aria-label="Notifications">
+              <div className="notifHead">
+                <b>Notifications</b>
+                {bellCount > 0 && <button onClick={markAllRead}>Mark all read</button>}
+              </div>
+              {notifications.length ? (
+                notifications.map((n) => (
+                  <button key={n.id} className="notif unseen" onClick={() => openChat(n.chatId)}>
+                    <span className="notifIcon">{n.kind === "message" ? "💬" : n.kind === "response" ? "🙋" : "👀"}</span>
+                    <span className="notifText">
+                      <b>{n.title}</b>
+                      <small>{n.text}</small>
+                    </span>
+                    <time>{timeLabel(n.at)}</time>
+                  </button>
+                ))
+              ) : (
+                <div className="notifEmpty">You're all caught up.</div>
+              )}
+            </div>
+          </>
+        )}
         {page === "home" && (
           <Home
             user={user}
@@ -326,9 +508,23 @@ function App() {
             removeWant={removeWant}
             user={user}
             chat={startWantChat}
+            chats={chats}
+            openChat={openChat}
+            confirmReceived={confirmReceived}
           />
         )}{" "}
-        {page === "chat" && <Chat chats={chats} sendMessage={sendMessage} />} {" "}
+        {page === "chat" && (
+          <Chat
+            chats={chats}
+            sendMessage={sendMessage}
+            wants={wants}
+            loading={dataLoading}
+            activeId={activeChat}
+            setActiveId={setActiveChat}
+            unreadByChat={unreadByChat}
+            confirmReceived={confirmReceived}
+          />
+        )}{" "}
         {page === "profile" && (
           <Profile
             user={user}
@@ -428,7 +624,7 @@ function budgetLabel(w) {
   if (w.budget === 0) return "Budget FREE";
   return `Budget ₦${w.budget.toLocaleString()}`;
 }
-function Sidebar({ page, setPage, user, open, close }) {
+function Sidebar({ page, setPage, user, open, close, badges = {} }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => e.key === "Escape" && close?.();
@@ -462,6 +658,7 @@ function Sidebar({ page, setPage, user, open, close }) {
           key={p}
         >
           {t}
+          {badges[p] > 0 && <i className="navBadge">{badges[p] > 99 ? "99+" : badges[p]}</i>}
         </button>
       ))}
       <div className="rule">
@@ -704,7 +901,7 @@ function Matches({ wants, items, userId, chat }) {
     </section>
   );
 }
-function Want({ wants, createWant, removeWant, user, chat }) {
+function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat, confirmReceived }) {
   const [t, setT] = useState(""),
     [b, setB] = useState("");
   return (
@@ -755,9 +952,36 @@ function Want({ wants, createWant, removeWant, user, chat }) {
               {budgetLabel(w)}
             </p>
             {w.owner_id === user.id ? (
-              <button className="removeWant" onClick={() => removeWant(w.id)}>Delete request</button>
+              (() => {
+                const replies = chats.filter((c) => c.wantId === w.id && c.role === "buyer");
+                return (
+                  <>
+                    {replies.length > 0 && (
+                      <p className="replied">
+                        🙋 {replies.length === 1 ? `${replies[0].with} has this` : `${replies.length} students have this`}
+                      </p>
+                    )}
+                    <div className="wantActions">
+                      {replies.length > 0 && (
+                        <button onClick={() => openChat(replies.length === 1 ? replies[0].id : null)}>
+                          {replies.length === 1 ? "Open chat" : "View replies"}
+                        </button>
+                      )}
+                      <button className="primary" onClick={() => confirmReceived(w.id)}>✓ I got it</button>
+                      <button className="removeWant" onClick={() => removeWant(w.id)}>Delete request</button>
+                    </div>
+                  </>
+                );
+              })()
             ) : (
-              <button onClick={() => chat(w)}>I have one</button>
+              (() => {
+                const mine = chats.find((c) => c.wantId === w.id && c.role === "seller");
+                return mine ? (
+                  <button onClick={() => openChat(mine.id)}>Open chat</button>
+                ) : (
+                  <button onClick={() => chat(w)}>I have one</button>
+                );
+              })()
             )}
           </article>
         ))}
@@ -765,59 +989,118 @@ function Want({ wants, createWant, removeWant, user, chat }) {
     </section>
   );
 }
-function Chat({ chats, sendMessage }) {
-  const [cid, setCid] = useState(chats[0]?.id),
-    [text, setText] = useState("");
-  const c = chats.find((x) => x.id === cid) || chats[0];
-  if (!c)
+function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, unreadByChat = {}, confirmReceived }) {
+  const [text, setText] = useState("");
+  const msgsRef = useRef(null);
+  const c = chats.find((x) => x.id === activeId) || null;
+  // always show the newest message when a thread opens or a message arrives
+  useEffect(() => {
+    const el = msgsRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [c?.id, c?.messages.length]);
+  if (!chats.length)
     return (
       <section>
         <div className="empty">
-          No chats yet. Open an item and tap “Chat with student”.
+          No chats yet. Open an item and tap “Chat with student”, or tap “I have one” on the Want List.
         </div>
       </section>
     );
+  const wantOpen = Boolean(c?.isWant && c.wantId && wants.some((w) => w.id === c.wantId));
+  const wantClosed = Boolean(c?.isWant && !loading && !wantOpen);
   async function send() {
     const body = text.trim();
-    if (!body) return;
+    if (!body || !c) return;
     if (await sendMessage(c.id, body)) setText("");
   }
   return (
-    <section>
+    <section className={c ? "chatPage threadOpen" : "chatPage"}>
       <div className="title">
         <div>
           <small>MESSAGES</small>
-          <h1>Chat</h1>
+          <h1>Chats</h1>
           <p>Talk directly about the item. Report anything suspicious.</p>
         </div>
       </div>
-      <div className="chat">
-        <div className="chathead">
-          <span className="avatar">ST</span>
-          <div>
-            <b>{c.with}</b>
-            <small>✓ Verified student · {c.itemTitle}</small>
-          </div>
+      <div className={c ? "chatLayout threadOpen" : "chatLayout"}>
+        <div className="chatList" role="list">
+          {chats.map((x) => {
+            const last = x.messages[x.messages.length - 1];
+            const unread = unreadByChat[x.id] || 0;
+            return (
+              <button
+                key={x.id}
+                role="listitem"
+                className={"chatRow" + (x.id === activeId ? " active" : "") + (unread ? " unread" : "")}
+                onClick={() => setActiveId(x.id)}
+              >
+                <span className="avatar">{initials(x.with)}</span>
+                <span className="chatRowText">
+                  <b>{x.with}</b>
+                  <small className="chatRowItem">{x.itemTitle}</small>
+                  <small className="chatRowPreview">
+                    {last ? `${last.from === "me" ? "You: " : ""}${last.text}` : "No messages yet"}
+                  </small>
+                </span>
+                <span className="chatRowMeta">
+                  <time>{timeLabel(last ? last.at : x.createdAt)}</time>
+                  {unread > 0 && <i className="navBadge inline">{unread > 99 ? "99+" : unread}</i>}
+                </span>
+              </button>
+            );
+          })}
         </div>
-        <div className="msgs">
-          {c.messages.map((m, i) => (
-            <div className={m.from === "me" ? "me" : "them"} key={i}>
-              {m.text}
+        {c ? (
+          <div className="chat">
+            <div className="chathead">
+              <button className="chatBack" aria-label="Back to all chats" onClick={() => setActiveId(null)}>
+                ←
+              </button>
+              <span className="avatar">{initials(c.with)}</span>
+              <div>
+                <b>{c.with}</b>
+                <small>✓ Verified student · {c.itemTitle}</small>
+              </div>
             </div>
-          ))}
-        </div>
-        <div className="safety">
-          ⚠ Never share passwords, verification codes or sensitive information.
-        </div>
-        <div className="compose">
-          <input
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && send()}
-            placeholder="Message…"
-          />
-          <button onClick={send}>Send</button>
-        </div>
+            {c.isWant && wantOpen && c.role === "buyer" && (
+              <div className="wantBar">
+                <span>Got what you asked for? Confirm it so this request leaves the Want List and everyone who replied is told.</span>
+                <button className="primary" onClick={() => confirmReceived(c.wantId)}>
+                  ✓ I got it
+                </button>
+              </div>
+            )}
+            {c.isWant && wantOpen && c.role === "seller" && (
+              <div className="wantBar info">
+                You told {c.with} you have this. Agree a time and a public place on campus to meet. They'll confirm here once they've received it.
+              </div>
+            )}
+            {wantClosed && <div className="wantBar done">✓ This request is closed.</div>}
+            <div className="msgs" ref={msgsRef}>
+              {c.messages.length === 0 && <div className="msgsEmpty">No messages yet. Say hi 👋</div>}
+              {c.messages.map((m) => (
+                <div className={m.from === "me" ? "me" : "them"} key={m.id}>
+                  {m.text}
+                </div>
+              ))}
+            </div>
+            <div className="safety">
+              ⚠ Never share passwords, verification codes or sensitive information.
+            </div>
+            <div className="compose">
+              <input
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && send()}
+                placeholder="Message…"
+                maxLength={2000}
+              />
+              <button onClick={send}>Send</button>
+            </div>
+          </div>
+        ) : (
+          <div className="chatPlaceholder">Choose a conversation to start talking.</div>
+        )}
       </div>
     </section>
   );
