@@ -414,7 +414,7 @@ function App() {
       setDataError(error.message || "Could not delete the request.");
     }
   }
-  async function doReceived(helperChat) {
+  async function doReceived() {
     const { want } = closing;
     setClosing(null);
     try {
@@ -423,17 +423,6 @@ function App() {
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
       setDataError("");
-      if (helperChat) {
-        // open the helper's chat with a thank-you ready to send; the student presses Send
-        setDraft({
-          nonce: Date.now(),
-          chatId: helperChat.id,
-          ref: null,
-          text: `Thank you ${firstOf(helperChat.with)}! I got "${want.title}" from you ✅ I'm closing my request now.`,
-        });
-        setActiveChat(helperChat.id);
-        setPage("chat");
-      }
     } catch (error) {
       setDataError(error.message || "Could not mark this request as received.");
     }
@@ -689,15 +678,10 @@ function WantCloseDialog({ closing, cancel, doDelete, doReceived }) {
       <div className="modal verifyPrompt" role="dialog" aria-modal="true" aria-label="Close request" onClick={(e) => e.stopPropagation()}>
         {kind === "got" ? (
           <>
-            <h2>Who gave it to you?</h2>
-            <p>“{want.title}” will leave the Want List. You can say thank you to them next.</p>
+            <h2>Mark as received?</h2>
+            <p>“{want.title}” will leave the Want List. Students who offered it will see it as Closed.</p>
             <div className="closeChoices">
-              {helpers.map((h) => (
-                <button key={h.id} className="primary" onClick={() => doReceived(h)}>
-                  {h.with}
-                </button>
-              ))}
-              <button onClick={() => doReceived(null)}>Someone else / not on Needly</button>
+              <button className="primary" onClick={doReceived}>Yes, I received it</button>
             </div>
           </>
         ) : (
