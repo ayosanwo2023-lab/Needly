@@ -50,6 +50,17 @@ const latestFromThem = (c) =>
   c.messages.reduce((t, m) => (m.from === "them" && m.at > t ? m.at : t), 0);
 const unreadOf = (c, reads) =>
   c.messages.filter((m) => m.from === "them" && m.at > (reads[c.id] || 0)).length;
+const dayKey = (ms) => new Date(ms).toDateString();
+const clockLabel = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function dayLabel(ms) {
+  const d = new Date(ms);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return "Today";
+  if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+  return d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: d.getFullYear() === today.getFullYear() ? undefined : "numeric" });
+}
 function timeLabel(ms) {
   if (!ms) return "";
   const d = new Date(ms);
@@ -61,6 +72,10 @@ function timeLabel(ms) {
 const repliedTo = (c, wantId) => c.messages.some((m) => m.from === "them" && m.ref && m.ref.kind === "want" && m.ref.id === wantId);
 // have I told them I have it?
 const iRepliedTo = (c, wantId) => c.messages.some((m) => m.from === "me" && m.ref && m.ref.kind === "want" && m.ref.id === wantId);
+const firstOf = (name) => String(name || "").trim().split(/\s+/)[0] || "there";
+// have I already sent a message about this item/want in this chat?
+const alreadyAbout = (chat, kind, id) =>
+  Boolean(chat) && chat.messages.some((m) => m.from === "me" && m.ref && m.ref.kind === kind && m.ref.id === id);
 const initials = (name) => String(name || "ST").trim().slice(0, 2).toUpperCase();
 function buildNotifications(chats, unreadByChat, reads, ready, wants, userId) {
   if (!ready) return [];
@@ -93,6 +108,7 @@ function App() {
     [chats, setChats] = useState([]),
     [page, setPage] = useState("home"),
     [isAdmin, setIsAdmin] = useState(false),
+    [draft, setDraft] = useState(null),
     [adminPending, setAdminPending] = useState(0),
     [selected, setSelected] = useState(null),
     [showPost, setShowPost] = useState(false),
@@ -275,6 +291,13 @@ function App() {
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
       setSelected(null);
+      if (!alreadyAbout(data.chats.find((x) => x.id === conversation.id), "listing", item.id))
+        setDraft({
+          nonce: Date.now(),
+          chatId: conversation.id,
+          ref: { kind: "listing", id: item.id, title: item.title },
+          text: `Hi ${firstOf(item.owner)}! Is this still available? When and where on campus could we meet?`,
+        });
       setActiveChat(conversation.id);
       setPage("chat");
       setDataError("");
@@ -291,6 +314,13 @@ function App() {
       const conversation = await startWantConversation(want, user);
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
+      if (!alreadyAbout(data.chats.find((x) => x.id === conversation.id), "want", want.id))
+        setDraft({
+          nonce: Date.now(),
+          chatId: conversation.id,
+          ref: { kind: "want", id: want.id, title: want.title },
+          text: `Hi ${firstOf(want.owner)}! I saw your request and I have one. When and where on campus would suit you to meet?`,
+        });
       setActiveChat(conversation.id);
       setPage("chat");
       setDataError("");
@@ -414,13 +444,13 @@ function App() {
     }
     setSelected(null);
   }
-  async function sendMessage(conversationId, body) {
+  async function sendMessage(conversationId, body, ref = null) {
     if (!user?.verified) {
       setVerifyPrompt("send messages");
       return false;
     }
     try {
-      await sendChatMessage(conversationId, body, user.id);
+      await sendChatMessage(conversationId, body, user.id, ref);
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
       setDataError("");
@@ -537,6 +567,8 @@ function App() {
             setActiveId={setActiveChat}
             unreadByChat={unreadByChat}
             items={items}
+            draft={draft}
+            clearDraft={() => setDraft(null)}
             openItem={setSelected}
             userId={user.id}
             confirmReceived={confirmReceived}
@@ -1008,8 +1040,9 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
     </section>
   );
 }
-function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, unreadByChat = {}, confirmReceived, items = [], openItem, userId }) {
+function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, unreadByChat = {}, confirmReceived, items = [], openItem, userId, draft = null, clearDraft }) {
   const [text, setText] = useState("");
+  const [pendingRef, setPendingRef] = useState(null);
   const msgsRef = useRef(null);
   const c = chats.find((x) => x.id === activeId) || null;
   // always show the newest message when a thread opens or a message arrives
@@ -1017,7 +1050,21 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
     const el = msgsRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [c?.id, c?.messages.length]);
-  if (!chats.length)
+  // a different chat starts clean; a fresh draft (from "I have one" / "Chat with student") fills the box
+  useEffect(() => {
+    setText("");
+    setPendingRef(null);
+  }, [c?.id]);
+  useEffect(() => {
+    if (draft && c && draft.chatId === c.id) {
+      setText(draft.text);
+      setPendingRef(draft.ref);
+      clearDraft?.();
+    }
+  }, [draft?.nonce, c?.id]);
+  // chats nobody has written in yet stay hidden until the first message is sent
+  const shown = chats.filter((x) => x.messages.length > 0 || x.id === activeId);
+  if (!shown.length)
     return (
       <section>
         <div className="empty">
@@ -1060,7 +1107,10 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
   async function send() {
     const body = text.trim();
     if (!body || !c) return;
-    if (await sendMessage(c.id, body)) setText("");
+    if (await sendMessage(c.id, body, pendingRef)) {
+      setText("");
+      setPendingRef(null);
+    }
   }
   return (
     <section className={c ? "chatPage threadOpen" : "chatPage"}>
@@ -1073,7 +1123,7 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
       </div>
       <div className={c ? "chatLayout threadOpen" : "chatLayout"}>
         <div className="chatList" role="list">
-          {chats.map((x) => {
+          {shown.map((x) => {
             const last = x.messages[x.messages.length - 1];
             const unread = unreadByChat[x.id] || 0;
             return (
@@ -1112,21 +1162,44 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
             </div>
             <div className="msgs" ref={msgsRef}>
               {c.messages.length === 0 && <div className="msgsEmpty">No messages yet. Say hi 👋</div>}
-              {c.messages.map((m) => (
-                <div className={m.from === "me" ? "me" : "them"} key={m.id}>
-                  {quoteCard(m)}
-                  {m.text}
-                </div>
-              ))}
+              {c.messages.map((m, i) => {
+                const prev = c.messages[i - 1];
+                const newDay = !prev || dayKey(prev.at) !== dayKey(m.at);
+                return (
+                  <React.Fragment key={m.id}>
+                    {newDay && <div className="dayLabel"><span>{dayLabel(m.at)}</span></div>}
+                    <div className={m.from === "me" ? "me" : "them"}>
+                      {quoteCard(m)}
+                      {m.text}
+                      <time className="msgTime">{clockLabel(m.at)}</time>
+                    </div>
+                  </React.Fragment>
+                );
+              })}
             </div>
             <div className="safety">
               ⚠ Never share passwords, verification codes or sensitive information.
             </div>
+            {pendingRef && (
+              <div className="draftQuote">
+                <div className={"quote" + (pendingRef.kind === "want" ? " want" : "")}>
+                  <small>{pendingRef.kind === "want" ? "🙋 Want" : "📦 Item"}</small>
+                  <b>{pendingRef.title}</b>
+                </div>
+                <button className="draftX" aria-label="Remove the card from this message" onClick={() => setPendingRef(null)}>×</button>
+              </div>
+            )}
             <div className="compose">
-              <input
+              <textarea
+                rows={pendingRef ? 3 : 1}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && send()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
                 placeholder="Message…"
                 maxLength={2000}
               />

@@ -142,3 +142,14 @@
 .adminReasons{display:flex;flex-wrap:wrap;gap:6px}
 .adminReasons button{border:1px solid #cfd5cf;background:#f7f8f7;border-radius:999px;padding:6px 10px;font:inherit;font-size:12px;cursor:pointer;text-align:left}
 .adminReject textarea{width:100%;min-height:70px;border:1px solid #cfd5cf;border-radius:10px;padding:10px;font:inherit;box-sizing:border-box}
+
+/* message boxes, times and the not-yet-sent card */
+.compose textarea{flex:1;border:1px solid var(--line);border-radius:9px;padding:10px;font:inherit;font-size:14px;resize:none;max-height:140px;min-width:0}
+.compose{align-items:flex-end}
+.msgTime{display:block;text-align:right;font-size:10px;opacity:.7;margin-top:4px;white-space:nowrap}
+.dayLabel{align-self:center;margin:6px 0;font-size:11px;color:var(--muted)}
+.dayLabel span{background:#eef3ef;border-radius:999px;padding:3px 10px}
+.draftQuote{display:flex;align-items:flex-start;gap:8px;padding:8px 10px 0;border-top:1px solid var(--line);flex:none}
+.draftQuote .quote{flex:1;margin:0;background:#eef3ef}
+.draftX{border:0;background:#eef0ee;border-radius:50%;width:28px;height:28px;font-size:18px;line-height:1;cursor:pointer;flex:none}
+.draftQuote + .compose{border-top:0}

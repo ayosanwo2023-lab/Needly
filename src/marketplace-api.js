@@ -282,44 +282,13 @@ async function getOrCreateConversation(user, otherId, otherName) {
   throw error;
 }
 
-// Sends the automatic opening message (with its quoted card) once per item/want.
-async function introduce(conversation, user, kind, ref, body) {
-  const existing = await supabase
-    .from('messages')
-    .select('id')
-    .eq('conversation_id', conversation.id)
-    .eq('sender_id', user.id)
-    .eq('ref_kind', kind)
-    .eq('ref_id', ref.id)
-    .limit(1);
-  if (existing.error) throw existing.error;
-  if (!existing.data?.length) {
-    await sendChatMessage(conversation.id, body, user.id, { kind, id: ref.id, title: ref.title });
-  }
-}
-
+// Opening a chat never sends anything. The app pre-fills a draft and the student presses Send.
 export async function startListingConversation(item, user) {
-  const conversation = await getOrCreateConversation(user, item.owner_id, item.owner);
-  await introduce(
-    conversation,
-    user,
-    'listing',
-    item,
-    `Hi ${firstName(item.owner)}! Is this still available? When and where on campus could we meet?`,
-  );
-  return conversation;
+  return getOrCreateConversation(user, item.owner_id, item.owner);
 }
 
 export async function startWantConversation(want, user) {
-  const conversation = await getOrCreateConversation(user, want.owner_id, want.owner);
-  await introduce(
-    conversation,
-    user,
-    'want',
-    want,
-    `Hi ${firstName(want.owner)}! I saw your request and I have one. When and where on campus would suit you to meet?`,
-  );
-  return conversation;
+  return getOrCreateConversation(user, want.owner_id, want.owner);
 }
 
 // The requester confirms they received what they wanted: close the request, then tell everyone who replied.
