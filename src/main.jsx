@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { supabase } from "./supabase";
+import AdminReview from "./AdminReview.jsx";
 import AuthGate from "./AuthGate";
 import { VerificationContext } from "./verification-context";
 import {
@@ -91,6 +92,8 @@ function App() {
     [saved, setSaved] = useState([]),
     [chats, setChats] = useState([]),
     [page, setPage] = useState("home"),
+    [isAdmin, setIsAdmin] = useState(false),
+    [adminPending, setAdminPending] = useState(0),
     [selected, setSelected] = useState(null),
     [showPost, setShowPost] = useState(false),
     [dataLoading, setDataLoading] = useState(true),
@@ -107,6 +110,24 @@ function App() {
   const verification = useContext(VerificationContext);
   const baseTitle = useRef(document.title || "Needly");
   useEffect(() => save("needly_user", user), [user]);
+  // is this person one of the admins? (the database decides, never the browser)
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const { data, error } = await supabase.rpc("is_admin");
+      if (!active) return;
+      const admin = !error && data === true;
+      setIsAdmin(admin);
+      if (admin) {
+        const pending = await supabase.rpc("admin_pending_requests");
+        if (active && !pending.error) setAdminPending((pending.data || []).length);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
+
   useEffect(() => {
     if (!user?.id) return undefined;
     let active = true;
@@ -412,7 +433,7 @@ function App() {
   if (!user) return null;
   return (
     <div className={page === "chat" ? "app inChat" : "app"}>
-      <Sidebar page={page} setPage={navigate} user={user} open={menuOpen} close={() => setMenuOpen(false)} badges={{ chat: unreadTotal }} />
+      <Sidebar page={page} setPage={navigate} user={user} open={menuOpen} close={() => setMenuOpen(false)} badges={{ chat: unreadTotal, admin: adminPending }} isAdmin={isAdmin} />
       {menuOpen && <div className="scrim" onClick={() => setMenuOpen(false)} />}
       <main>
         {dataError && <div className="empty" role="alert">{dataError}</div>}
@@ -521,6 +542,7 @@ function App() {
             confirmReceived={confirmReceived}
           />
         )}{" "}
+        {page === "admin" && isAdmin && <AdminReview onCount={setAdminPending} />}
         {page === "profile" && (
           <Profile
             user={user}
@@ -620,7 +642,7 @@ function budgetLabel(w) {
   if (w.budget === 0) return "Budget FREE";
   return `Budget ₦${w.budget.toLocaleString()}`;
 }
-function Sidebar({ page, setPage, user, open, close, badges = {} }) {
+function Sidebar({ page, setPage, user, open, close, badges = {}, isAdmin = false }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e) => e.key === "Escape" && close?.();
@@ -644,6 +666,7 @@ function Sidebar({ page, setPage, user, open, close, badges = {} }) {
         ["want", "♡ Want List"],
         ["chat", "◌ Chats"],
         ["profile", "○ Profile"],
+        ...(isAdmin ? [["admin", "🛡 Admin"]] : []),
       ].map(([p, t]) => (
         <button
           className={page === p ? "nav active" : "nav"}
