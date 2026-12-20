@@ -158,3 +158,10 @@
 .wantStatus{margin:10px 0 0;font-size:13px;font-weight:700;color:var(--muted)}
 .wantStatus.replied{color:var(--g)}
 .linkDanger{display:block;margin:12px auto 0;border:0;background:none;color:#8d3028;font:inherit;font-size:13px;font-weight:700;text-decoration:underline;cursor:pointer;padding:6px}
+
+/* "who gave it to you?" / delete confirmation */
+.closeChoices{display:grid;gap:8px;margin:14px 0 4px}
+.closeChoices button{border:1px solid var(--g);background:#fff;color:var(--g);border-radius:10px;padding:12px;font:inherit;font-weight:800;cursor:pointer}
+.closeChoices .primary{background:var(--g);color:#fff}
+.closeChoices .dangerBtn{background:#b3261e;border-color:#b3261e;color:#fff}
+.closeCancel{display:block;margin:8px auto 0;border:0;background:none;color:var(--muted);font:inherit;font-weight:700;cursor:pointer;padding:8px}

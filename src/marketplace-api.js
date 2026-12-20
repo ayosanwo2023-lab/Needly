@@ -302,25 +302,16 @@ export async function startWantConversation(want, user) {
   return getOrCreateConversation(user, want.owner_id, want.owner);
 }
 
-// The requester confirms they received what they wanted: close the request, then tell everyone who replied.
-export async function markWantReceived(want, userId, chatIds = []) {
+// The requester says they have what they wanted: the request closes and leaves the Want List.
+// Nothing is sent automatically; the app opens the helper's chat with a thank-you draft instead.
+export async function markWantReceived(want, userId) {
   const closed = await supabase
     .from('wanted_items')
-    .update({ status: 'fulfilled' })
+    .update({ status: 'fulfilled' }, { count: 'exact' })
     .eq('id', want.id)
-    .eq('user_id', userId)
-    .select('id');
+    .eq('user_id', userId);
   if (closed.error) throw closed.error;
-  if (!closed.data?.length) throw new Error('Could not close this request.');
-  await Promise.allSettled(
-    chatIds.map((id) =>
-      sendChatMessage(
-        id,
-        `✅ I got "${want.title}" — thank you! I'm closing this request.`,
-        userId,
-      ),
-    ),
-  );
+  if (!closed.count) throw new Error('Could not close this request.');
 }
 
 export async function sendChatMessage(conversationId, body, userId, ref = null) {

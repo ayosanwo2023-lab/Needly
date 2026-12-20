@@ -120,6 +120,7 @@ function App() {
     [page, setPage] = useState(() => remembered("needly_page", PAGES, "home")),
     [isAdmin, setIsAdmin] = useState(false),
     [draft, setDraft] = useState(null),
+    [closing, setClosing] = useState(null),
     [adminPending, setAdminPending] = useState(0),
     [selected, setSelected] = useState(null),
     [showPost, setShowPost] = useState(false),
@@ -391,29 +392,48 @@ function App() {
     }
   }
 
-  async function removeWant(id) {
+  // tapping Delete / "I got it" first opens a small question box (see WantCloseDialog)
+  function askDelete(id) {
     if (!user?.verified) return;
+    const want = wants.find((w) => w.id === id);
+    if (want) setClosing({ kind: "delete", want, helpers: chats.filter((c) => repliedTo(c, id)) });
+  }
+  function askReceived(id) {
+    if (!user?.verified) return;
+    const want = wants.find((w) => w.id === id);
+    if (want) setClosing({ kind: "got", want, helpers: chats.filter((c) => repliedTo(c, id)) });
+  }
+  async function doDeleteWant() {
+    const { want } = closing;
+    setClosing(null);
     try {
-      await deleteWant(id, user.id);
-      setWants((current) => current.filter((want) => want.id !== id));
+      await deleteWant(want.id, user.id);
+      setWants((current) => current.filter((w) => w.id !== want.id));
       setDataError("");
     } catch (error) {
       setDataError(error.message || "Could not delete the request.");
     }
   }
-
-  async function confirmReceived(wantId) {
-    if (!user?.verified) return;
-    if (!window.confirm("Mark this request as received? It will leave the Want list and the students who replied will be told.")) return;
+  async function doReceived(helperChat) {
+    const { want } = closing;
+    setClosing(null);
     try {
-      const want = wants.find((w) => w.id === wantId);
-      if (!want) return;
-      const chatIds = chats.filter((c) => repliedTo(c, wantId)).map((c) => c.id);
-      await markWantReceived(want, user.id, chatIds);
-      setWants((current) => current.filter((want) => want.id !== wantId));
+      await markWantReceived(want, user.id);
+      setWants((current) => current.filter((w) => w.id !== want.id));
       const data = await fetchMarketplace(user.id);
       setChats(data.chats);
       setDataError("");
+      if (helperChat) {
+        // open the helper's chat with a thank-you ready to send; the student presses Send
+        setDraft({
+          nonce: Date.now(),
+          chatId: helperChat.id,
+          ref: null,
+          text: `Thank you ${firstOf(helperChat.with)}! I got "${want.title}" from you ✅ I'm closing my request now.`,
+        });
+        setActiveChat(helperChat.id);
+        setPage("chat");
+      }
     } catch (error) {
       setDataError(error.message || "Could not mark this request as received.");
     }
@@ -584,12 +604,12 @@ function App() {
           <Want
             wants={wants}
             createWant={addWant}
-            removeWant={removeWant}
+            removeWant={askDelete}
             user={user}
             chat={startWantChat}
             chats={chats}
             openChat={openChat}
-            confirmReceived={confirmReceived}
+            confirmReceived={askReceived}
           />
         )}{" "}
         {page === "chat" && (
@@ -606,7 +626,7 @@ function App() {
             clearDraft={() => setDraft(null)}
             openItem={setSelected}
             userId={user.id}
-            confirmReceived={confirmReceived}
+            confirmReceived={askReceived}
           />
         )}{" "}
         {page === "admin" && isAdmin && <AdminReview onCount={setAdminPending} />}
@@ -638,6 +658,14 @@ function App() {
         />
       )}
       {showPost && <Post close={() => setShowPost(false)} submit={post} apiError={dataError} />}{" "}
+      {closing && (
+        <WantCloseDialog
+          closing={closing}
+          cancel={() => setClosing(null)}
+          doDelete={doDeleteWant}
+          doReceived={doReceived}
+        />
+      )}
       {selected && (
         <Item
           item={selected}
@@ -651,6 +679,41 @@ function App() {
           finish={finishListing}
         />
       )}
+    </div>
+  );
+}
+function WantCloseDialog({ closing, cancel, doDelete, doReceived }) {
+  const { kind, want, helpers } = closing;
+  return (
+    <div className="overlay top" onClick={cancel}>
+      <div className="modal verifyPrompt" role="dialog" aria-modal="true" aria-label="Close request" onClick={(e) => e.stopPropagation()}>
+        {kind === "got" ? (
+          <>
+            <h2>Who gave it to you?</h2>
+            <p>“{want.title}” will leave the Want List. You can say thank you to them next.</p>
+            <div className="closeChoices">
+              {helpers.map((h) => (
+                <button key={h.id} className="primary" onClick={() => doReceived(h)}>
+                  {h.with}
+                </button>
+              ))}
+              <button onClick={() => doReceived(null)}>Someone else / not on Needly</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <h2>Delete this request?</h2>
+            <p>
+              “{want.title}” will be removed. This can't be undone.
+              {helpers.length > 0 && ` ${helpers.length === 1 ? helpers[0].with + " has" : helpers.length + " students have"} offered this. If you actually got it, tap “Received” instead.`}
+            </p>
+            <div className="closeChoices">
+              <button className="dangerBtn" onClick={doDelete}>Yes, delete it</button>
+            </div>
+          </>
+        )}
+        <button className="closeCancel" onClick={cancel}>Cancel</button>
+      </div>
     </div>
   );
 }
@@ -1058,7 +1121,7 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
                         <button onClick={() => openChat(replies.length === 1 ? replies[0].id : null)}>
                           {replies.length === 1 ? "Open chat" : "View replies"}
                         </button>
-                        <button className="primary" onClick={() => confirmReceived(w.id)}>✓ I got it</button>
+                        <button className="primary" onClick={() => confirmReceived(w.id)}>✓ Received</button>
                       </div>
                     )}
                     <button className="linkDanger" onClick={() => removeWant(w.id)}>Delete request</button>
@@ -1141,7 +1204,7 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
         <b>{r.title}</b>
         {closed && <span className="quoteState">✓ Closed</span>}
         {w && w.owner_id === userId && m.from === "them" && (
-          <button className="quoteAction" onClick={() => confirmReceived(w.id)}>✓ I got it</button>
+          <button className="quoteAction" onClick={() => confirmReceived(w.id)}>✓ Received</button>
         )}
         {w && w.owner_id !== userId && m.from === "me" && (
           <span className="quoteState">Waiting for {c.with} to confirm</span>
