@@ -186,6 +186,17 @@ export async function createWant(data, user) {
   return mapWant(row);
 }
 
+// The owner marks a listing as given / swapped / sold. It leaves Explore for everyone.
+export async function closeListing(listingId, userId) {
+  const { error, count } = await supabase
+    .from('listings')
+    .update({ status: 'closed' }, { count: 'exact' })
+    .eq('id', listingId)
+    .eq('owner_id', userId);
+  if (error) throw error;
+  if (!count) throw new Error('Could not update this listing.');
+}
+
 export async function deleteListing(listingId, userId) {
   const photos = await supabase
     .from('listing_photos')

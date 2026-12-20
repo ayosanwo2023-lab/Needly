@@ -15,6 +15,7 @@ import {
   submitReport,
   toggleSavedListing,
   deleteListing,
+  closeListing,
   deleteWant,
   deleteMyAccount,
 } from "./marketplace-api";
@@ -364,6 +365,19 @@ function App() {
       return false;
     }
   }
+  async function finishListing(item) {
+    if (!user?.verified) return;
+    const word = item.mode === "Give" ? "given away" : item.mode === "Swap" ? "swapped" : "sold";
+    if (!window.confirm(`Mark "${item.title}" as ${word}? It will disappear from Explore.`)) return;
+    try {
+      await closeListing(item.id, user.id);
+      setItems((current) => current.filter((x) => x.id !== item.id));
+      setSelected(null);
+      setDataError("");
+    } catch (error) {
+      setDataError(error.message || "Could not update the listing.");
+    }
+  }
   async function removeListing(id) {
     if (!user?.verified) return;
     if (!window.confirm("Delete this listing permanently?")) return;
@@ -633,6 +647,8 @@ function App() {
           toggleSave={() => toggleSave(selected.id)}
           report={report}
           removeListing={removeListing}
+          mine={Boolean(user) && selected.owner_id === user.id}
+          finish={finishListing}
         />
       )}
     </div>
@@ -985,7 +1001,7 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
           <small>WANT LIST</small>
           <h1>What students need</h1>
           <p>
-            Describe what you need. Someone who has it can say “I have one”.
+            Describe what you need. Someone who has it can tap “I have this”.
           </p>
         </div>
       </div>
@@ -1030,20 +1046,22 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
                 const replies = chats.filter((c) => repliedTo(c, w.id));
                 return (
                   <>
+                    <p className={replies.length ? "wantStatus replied" : "wantStatus"}>
+                      {replies.length === 0
+                        ? "⏳ Waiting for replies…"
+                        : replies.length === 1
+                          ? `🙋 ${replies[0].with} has this`
+                          : `🙋 ${replies.length} students have this`}
+                    </p>
                     {replies.length > 0 && (
-                      <p className="replied">
-                        🙋 {replies.length === 1 ? `${replies[0].with} has this` : `${replies.length} students have this`}
-                      </p>
-                    )}
-                    <div className="wantActions">
-                      {replies.length > 0 && (
+                      <div className="wantActions">
                         <button onClick={() => openChat(replies.length === 1 ? replies[0].id : null)}>
                           {replies.length === 1 ? "Open chat" : "View replies"}
                         </button>
-                      )}
-                      <button className="primary" onClick={() => confirmReceived(w.id)}>✓ I got it</button>
-                      <button className="removeWant" onClick={() => removeWant(w.id)}>Delete request</button>
-                    </div>
+                        <button className="primary" onClick={() => confirmReceived(w.id)}>✓ I got it</button>
+                      </div>
+                    )}
+                    <button className="linkDanger" onClick={() => removeWant(w.id)}>Delete request</button>
                   </>
                 );
               })()
@@ -1051,9 +1069,12 @@ function Want({ wants, createWant, removeWant, user, chat, chats = [], openChat,
               (() => {
                 const mine = chats.find((c) => iRepliedTo(c, w.id));
                 return mine ? (
-                  <button onClick={() => openChat(mine.id)}>Open chat</button>
+                  <>
+                    <p className="wantStatus replied">✓ You offered this</p>
+                    <button onClick={() => openChat(mine.id)}>Open chat</button>
+                  </>
                 ) : (
-                  <button onClick={() => chat(w)}>I have one</button>
+                  <button className="primary" onClick={() => chat(w)}>I have this</button>
                 );
               })()
             )}
@@ -1073,7 +1094,7 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
     const el = msgsRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [c?.id, c?.messages.length]);
-  // a different chat starts clean; a fresh draft (from "I have one" / "Chat with student") fills the box
+  // a different chat starts clean; a fresh draft (from "I have this" / "Chat with student") fills the box
   useEffect(() => {
     setText("");
     setPendingRef(null);
@@ -1091,7 +1112,7 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
     return (
       <section>
         <div className="empty">
-          No chats yet. Open an item and tap “Chat with student”, or tap “I have one” on the Want List.
+          No chats yet. Open an item and tap “Chat with student”, or tap “I have this” on the Want List.
         </div>
       </section>
     );
@@ -1108,6 +1129,7 @@ function Chat({ chats, sendMessage, wants = [], loading, activeId, setActiveId, 
           {it && openItem && (
             <button className="quoteLink" onClick={() => openItem(it)}>View item</button>
           )}
+          {!it && !loading && <span className="quoteState">No longer available</span>}
         </div>
       );
     }
@@ -1283,7 +1305,7 @@ function Profile({ user, saved, logout, removeAccount }) {
     </section>
   );
 }
-function Item({ item, close, chat, saved, toggleSave, report, removeListing }) {
+function Item({ item, close, chat, saved, toggleSave, report, removeListing, mine = false, finish }) {
   const [r, setR] = useState(false),
     [reason, setReason] = useState("");
   return (
@@ -1305,9 +1327,11 @@ function Item({ item, close, chat, saved, toggleSave, report, removeListing }) {
         </div>
         <div className="row">
           <label className={item.mode.toLowerCase()}>{item.mode}</label>
-          <button className="saveBtn" onClick={toggleSave}>
-            {saved ? "♥ Saved" : "♡ Save"}
-          </button>
+          {!mine && (
+            <button className="saveBtn" onClick={toggleSave}>
+              {saved ? "♥ Saved" : "♡ Save"}
+            </button>
+          )}
         </div>
         <h3>
           {item.mode === "Give"
@@ -1330,16 +1354,24 @@ function Item({ item, close, chat, saved, toggleSave, report, removeListing }) {
         <p>📍 {item.university} · ✓ Verified student</p>
         <div className="actions">
           <button onClick={close}>Close</button>
-          <button className="primary" onClick={() => chat(item)}>
-            Chat with student
-          </button>
+          {mine ? (
+            <button className="primary" onClick={() => finish?.(item)}>
+              {item.mode === "Give" ? "✓ Mark as given" : item.mode === "Swap" ? "✓ Mark as swapped" : "✓ Mark as sold"}
+            </button>
+          ) : (
+            <button className="primary" onClick={() => chat(item)}>
+              Chat with student
+            </button>
+          )}
         </div>
-        {removeListing && item.owner_id && item.owner_id === JSON.parse(localStorage.getItem("needly_user") || "{}").id && (
-          <button className="deleteListing" onClick={() => removeListing(item.id)}>Delete listing</button>
+        {mine && removeListing && (
+          <button className="linkDanger" onClick={() => removeListing(item.id)}>Delete listing</button>
         )}
-        <button className="reportFull" onClick={() => setR(true)}>
-          🚨 Report listing
-        </button>
+        {!mine && (
+          <button className="reportFull" onClick={() => setR(true)}>
+            🚨 Report listing
+          </button>
+        )}
         {r && (
           <div className="reportBox">
             <b>Why are you reporting this?</b>

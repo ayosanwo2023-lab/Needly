@@ -153,3 +153,8 @@
 .draftQuote .quote{flex:1;margin:0;background:#eef3ef}
 .draftX{border:0;background:#eef0ee;border-radius:50%;width:28px;height:28px;font-size:18px;line-height:1;cursor:pointer;flex:none}
 .draftQuote + .compose{border-top:0}
+
+/* clearer want cards and owner actions */
+.wantStatus{margin:10px 0 0;font-size:13px;font-weight:700;color:var(--muted)}
+.wantStatus.replied{color:var(--g)}
+.linkDanger{display:block;margin:12px auto 0;border:0;background:none;color:#8d3028;font:inherit;font-size:13px;font-weight:700;text-decoration:underline;cursor:pointer;padding:6px}

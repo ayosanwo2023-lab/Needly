@@ -356,6 +356,32 @@ select pg_temp.t('database state','postgres',null,'admin page: after approve: Da
 select pg_temp.t('database state','postgres',null,'admin page: after approve: no note kept, request approved',
  $q$select 1 from verification_requests where id='00000000-0000-0000-0000-0000000005a2' and status='approved' and review_note is null$q$,'allowed');
 
+
+-- =====================================================================
+-- MARK A LISTING AS GIVEN / SWAPPED / SOLD (status = 'closed')
+-- =====================================================================
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a4','listing: another student cannot close a listing they do not own',
+ $q$update listings set status='closed' where id='00000000-0000-0000-0000-0000000001a3'$q$,'blocked');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a2','listing: owner CAN mark own listing as finished',
+ $q$update listings set status='closed' where id='00000000-0000-0000-0000-0000000001a3'$q$,'allowed');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a4','listing: a finished listing disappears for other students',
+ $q$select 1 from listings where id='00000000-0000-0000-0000-0000000001a3'$q$,'blocked');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a2','listing: owner cannot give the listing to another owner',
+ $q$update listings set owner_id='00000000-0000-0000-0000-0000000000a4' where id='00000000-0000-0000-0000-0000000001a3'$q$,'blocked');
+
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a4','want: another student cannot close a want they do not own',
+ $q$update wanted_items set status='fulfilled' where id='00000000-0000-0000-0000-0000000002a1'$q$,'blocked');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a3','want: owner CAN close own want (I got it)',
+ $q$update wanted_items set status='fulfilled' where id='00000000-0000-0000-0000-0000000002a1'$q$,'allowed');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a4','want: a closed want disappears for other students',
+ $q$select 1 from wanted_items where id='00000000-0000-0000-0000-0000000002a1'$q$,'blocked');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a3','want: owner can still see own closed want',
+ $q$select 1 from wanted_items where id='00000000-0000-0000-0000-0000000002a1'$q$,'allowed');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a2','listing: owner can still see own closed listing',
+ $q$select 1 from listings where id='00000000-0000-0000-0000-0000000001a3'$q$,'allowed');
+select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a4','listing: other students still cannot see it',
+ $q$select 1 from listings where id='00000000-0000-0000-0000-0000000001a3'$q$,'blocked');
+
 -- FINAL_SELECT  (everything below is the report you read)
 select case when ok then 'PASS' else 'FAIL' end as result,
        who, test, expect as wanted, got as actual, nullif(detail,'') as database_said
