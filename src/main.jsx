@@ -50,6 +50,16 @@ const latestFromThem = (c) =>
   c.messages.reduce((t, m) => (m.from === "them" && m.at > t ? m.at : t), 0);
 const unreadOf = (c, reads) =>
   c.messages.filter((m) => m.from === "them" && m.at > (reads[c.id] || 0)).length;
+// remember where the student was, so refreshing or coming back does not throw them to Home
+const PAGES = ["home", "explore", "matches", "want", "chat", "profile", "admin"];
+function remembered(key, allowed, fallback) {
+  try {
+    const v = localStorage.getItem(key);
+    return v && (!allowed || allowed.includes(v)) ? v : fallback;
+  } catch {
+    return fallback;
+  }
+}
 const dayKey = (ms) => new Date(ms).toDateString();
 const clockLabel = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 function dayLabel(ms) {
@@ -106,7 +116,7 @@ function App() {
     [wants, setWants] = useState([]),
     [saved, setSaved] = useState([]),
     [chats, setChats] = useState([]),
-    [page, setPage] = useState("home"),
+    [page, setPage] = useState(() => remembered("needly_page", PAGES, "home")),
     [isAdmin, setIsAdmin] = useState(false),
     [draft, setDraft] = useState(null),
     [adminPending, setAdminPending] = useState(0),
@@ -119,13 +129,23 @@ function App() {
     [mode, setMode] = useState("All"),
     [menuOpen, setMenuOpen] = useState(false),
     [verifyPrompt, setVerifyPrompt] = useState(null),
-    [activeChat, setActiveChat] = useState(null),
+    [activeChat, setActiveChat] = useState(() => remembered("needly_chat", null, null)),
     [reads, setReads] = useState({}),
     [readsReady, setReadsReady] = useState(false),
     [bellOpen, setBellOpen] = useState(false);
   const verification = useContext(VerificationContext);
   const baseTitle = useRef(document.title || "Needly");
   useEffect(() => save("needly_user", user), [user]);
+  useEffect(() => {
+    try {
+      localStorage.setItem("needly_page", page);
+      if (activeChat) localStorage.setItem("needly_chat", activeChat);
+      else localStorage.removeItem("needly_chat");
+    } catch {
+      /* storage can be blocked; the app still works */
+    }
+  }, [page, activeChat]);
+
   // is this person one of the admins? (the database decides, never the browser)
   useEffect(() => {
     let active = true;
@@ -134,6 +154,7 @@ function App() {
       if (!active) return;
       const admin = !error && data === true;
       setIsAdmin(admin);
+      if (!admin) setPage((p) => (p === "admin" ? "home" : p));
       if (admin) {
         const pending = await supabase.rpc("admin_pending_requests");
         if (active && !pending.error) setAdminPending((pending.data || []).length);
@@ -583,6 +604,8 @@ function App() {
             logout={() => {
               setUser(null);
               localStorage.removeItem("needly_user");
+      localStorage.removeItem("needly_page");
+      localStorage.removeItem("needly_chat");
               supabase.auth.signOut();
             }}
           />

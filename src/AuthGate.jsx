@@ -69,6 +69,9 @@ export default function AuthGate({ children }) {
     if (!isConfigured) return undefined;
 
     let active = true;
+    // Who is already loaded. Coming back to the tab re-fires sign-in; for the same person we
+    // refresh quietly in the background instead of blanking the app with "Checking your account".
+    let loadedId = null;
     const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
     const queryParams = new URLSearchParams(window.location.search);
     let recoveryRedirect =
@@ -80,15 +83,19 @@ export default function AuthGate({ children }) {
 
     async function loadAccount(session) {
       if (!session?.user?.email_confirmed_at) {
+        loadedId = null;
         localStorage.removeItem('needly_user');
+    localStorage.removeItem('needly_page');
+    localStorage.removeItem('needly_chat');
         setUser(null);
         setRequest(null);
         setPhase('signed-out');
         return;
       }
 
-      setPhase('loading');
       const authUser = session.user;
+      const silent = loadedId === authUser.id;
+      if (!silent) setPhase('loading');
       const { data: existing, error: profileError } = await supabase
         .from('profiles')
         .select('id, full_name, university, verification_status')
@@ -98,7 +105,7 @@ export default function AuthGate({ children }) {
       if (profileError) {
         if (active) {
           setError(profileError.message);
-          setPhase('error');
+          if (!silent) setPhase('error');
         }
         return;
       }
@@ -119,7 +126,7 @@ export default function AuthGate({ children }) {
         if (insertError) {
           if (active) {
             setError(insertError.message);
-            setPhase('error');
+            if (!silent) setPhase('error');
           }
           return;
         }
@@ -136,7 +143,7 @@ export default function AuthGate({ children }) {
       if (requestError) {
         if (active) {
           setError(requestError.message);
-          setPhase('error');
+          if (!silent) setPhase('error');
         }
         return;
       }
@@ -149,6 +156,7 @@ export default function AuthGate({ children }) {
         verified: profile.verification_status === 'verified',
         verification_status: profile.verification_status,
       };
+      loadedId = authUser.id;
       localStorage.setItem('needly_user', JSON.stringify(account));
       setUser(account);
       setRequest(requests?.[0] || null);
@@ -164,6 +172,7 @@ export default function AuthGate({ children }) {
         setMessage('');
         return;
       }
+      if (event === 'TOKEN_REFRESHED') return;
       if (!recoveryRedirect) {
         window.setTimeout(() => loadAccount(session), 0);
       }
