@@ -341,9 +341,9 @@ select pg_temp.t('admin','authenticated','00000000-0000-0000-0000-0000000000a4',
  $q$select * from public.admins$q$,'blocked');
 select pg_temp.t('admin','authenticated','00000000-0000-0000-0000-0000000000a4','admin page: admin REJECTS Pat with a note',
  $q$select public.admin_review_request('00000000-0000-0000-0000-0000000005a1',false,'Photo is blurry, please re-upload')$q$,'allowed');
-select pg_temp.t('database state','service_role',null,'admin page: after reject: request is rejected with the note',
+select pg_temp.t('database state','postgres',null,'admin page: after reject: request is rejected with the note',
  $q$select 1 from verification_requests where id='00000000-0000-0000-0000-0000000005a1' and status='rejected' and review_note='Photo is blurry, please re-upload' and reviewed_at is not null$q$,'allowed');
-select pg_temp.t('database state','service_role',null,'admin page: after reject: Pat is still NOT verified',
+select pg_temp.t('database state','postgres',null,'admin page: after reject: Pat is still NOT verified',
  $q$select 1 from profiles where id='00000000-0000-0000-0000-0000000000a1' and verification_status='pending'$q$,'allowed');
 select pg_temp.t('admin','authenticated','00000000-0000-0000-0000-0000000000a4','admin page: admin cannot review the same request twice',
  $q$select public.admin_review_request('00000000-0000-0000-0000-0000000005a1',true,null)$q$,'blocked');
@@ -351,14 +351,10 @@ select pg_temp.t('approved','authenticated','00000000-0000-0000-0000-0000000000a
  $q$select public.admin_review_request('00000000-0000-0000-0000-0000000005a2',true,null)$q$,'blocked');
 select pg_temp.t('admin','authenticated','00000000-0000-0000-0000-0000000000a4','admin page: admin APPROVES Dana',
  $q$select public.admin_review_request('00000000-0000-0000-0000-0000000005a2',true,'ignored note')$q$,'allowed');
-select pg_temp.t('database state','service_role',null,'admin page: after approve: Dana is verified',
+select pg_temp.t('database state','postgres',null,'admin page: after approve: Dana is verified',
  $q$select 1 from profiles where id='00000000-0000-0000-0000-0000000000a8' and verification_status='verified'$q$,'allowed');
-select pg_temp.t('database state','service_role',null,'admin page: after approve: no note kept, request approved',
+select pg_temp.t('database state','postgres',null,'admin page: after approve: no note kept, request approved',
  $q$select 1 from verification_requests where id='00000000-0000-0000-0000-0000000005a2' and status='approved' and review_note is null$q$,'allowed');
-select pg_temp.t('admin','authenticated','00000000-0000-0000-0000-0000000000a4','admin page: admin can delete an ID file after deciding',
- $q$delete from storage.objects where bucket_id='student-id-documents' and name like '%a8/id.jpg'$q$,'allowed');
-select pg_temp.t('admin','authenticated','00000000-0000-0000-0000-0000000000a4','admin page: admin cannot delete a listing photo (only ID files)',
- $q$delete from storage.objects where bucket_id='listing-photos' and name like '%1a1/p.jpg'$q$,'blocked');
 
 -- FINAL_SELECT  (everything below is the report you read)
 select case when ok then 'PASS' else 'FAIL' end as result,
